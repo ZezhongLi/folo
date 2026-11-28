@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" role="img" aria-label="随学 Folo">
+  <g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 44h40" opacity=".38"/>
+    <path d="M12 44h8c13 0 11-22 24-22h5"/>
+  </g>
+  <circle cx="49.5" cy="22" r="5" fill="currentColor"/>
+</svg>

@@ -1,0 +1,6 @@
+node_modules/
+.demo-workspace/
+.folo/
+.DS_Store
+*.tmp-*
+.env*

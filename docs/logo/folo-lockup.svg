@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 236 64" width="472" height="128" role="img" aria-label="随学 Folo">
+  <rect width="64" height="64" rx="18" fill="#3b5bdb"/>
+  <g fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 44h40" opacity=".38"/>
+    <path d="M12 44h8c13 0 11-22 24-22h5"/>
+  </g>
+  <circle cx="49.5" cy="22" r="5" fill="#ffd27a"/>
+  <g font-family="-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei',system-ui,sans-serif">
+    <text x="80" y="43" font-size="34" font-weight="600" letter-spacing="1" fill="#1c1b19">随学</text>
+    <text x="160" y="43" font-size="24" font-weight="500" letter-spacing=".2" fill="#8e8a81">Folo</text>
+  </g>
+</svg>

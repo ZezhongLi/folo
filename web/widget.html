@@ -1,0 +1,94 @@
+<!doctype html>
+<!--
+  交互小组件的宿主页。学习页面（app.js 的 mountWidgets）把它放进 <iframe sandbox="allow-scripts"> 里，
+  等它说"好了"之后用 postMessage 发来一条 init 消息（小组件的 HTML、主题颜色变量、明暗），
+  这里把小组件写进自己这个文档并运行，再把内容高度、ready 和运行错误报回去。
+
+  小组件是 Claude 写的代码，不可信。这个文件要带着自己的响应头发出去（见 web/_headers 和 server/http.js）：
+    Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:
+  有了 sandbox，即使有人直接打开这个地址，它的来源也是不透明的，碰不到同一个域名下的页面和 Cookie。
+  下面的 <meta> 是同一份策略的后备（meta 里不能写 sandbox），响应头缺了也不会放开联网。
+  学习页面自己的策略（script-src 'self'）绝不能加在这个文件上，否则这里的内联脚本和小组件都跑不了。
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>Folo widget</title>
+<!-- 给小组件预置的基础样式：写进小组件文档时，前面会加上学习页面当前主题的颜色变量 -->
+<style id="folo-base">
+*{box-sizing:border-box}html,body{margin:0;background:transparent}
+body{padding:14px 16px;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var(--text);overflow-x:hidden}
+button{font:inherit;font-size:13px;color:var(--text);background:var(--surface);border:1px solid var(--border-2);border-radius:8px;padding:5px 12px;cursor:pointer}
+button:hover{background:var(--surface-2)}button:disabled{opacity:.45;cursor:default}
+button.primary,button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+input,select{font:inherit;font-size:13px;color:var(--text);background:var(--surface);border:1px solid var(--border-2);border-radius:8px;padding:5px 9px}
+input[type=range]{padding:0;border:0;background:transparent;accent-color:var(--accent);vertical-align:middle}
+input[type=checkbox],input[type=radio]{accent-color:var(--accent)}
+label{font-size:13px;color:var(--text-2)}
+code,pre,.mono{font-family:var(--mono);font-size:13px}code{background:var(--surface-2);padding:1px 5px;border-radius:5px}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:9px;padding:10px 12px;margin:8px 0;overflow:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--border)}th{color:var(--text-2);font-weight:600}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.col{display:flex;flex-direction:column;gap:8px}.grow{flex:1;min-width:0}
+.muted{color:var(--text-2)}.faint{color:var(--text-3);font-size:12.5px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:2px 9px;border-radius:999px;background:var(--surface-2);color:var(--text-2)}
+.accent{color:var(--accent-text)}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.bg-accent{background:var(--accent-soft)}.bg-ok{background:var(--ok-soft)}.bg-bad{background:var(--bad-soft)}.bg-warn{background:var(--warn-soft)}
+.status{margin-top:10px;padding:8px 12px;border-radius:9px;background:var(--surface-2);font-size:13.5px;min-height:38px}
+svg{max-width:100%;height:auto;color:var(--text-2)}
+svg text{font-family:inherit;font-size:14px;fill:var(--text)}svg .ts{font-size:12px;fill:var(--text-2)}svg .th{font-weight:650}
+svg .box{fill:var(--surface-2);stroke:var(--border-2)}svg .arr{stroke:var(--text-2);stroke-width:1.5;fill:none}svg .leader{stroke:var(--text-3);stroke-dasharray:3 3;fill:none}svg .dim{opacity:.45}
+svg .c-accent:is(rect,circle,ellipse,polygon),svg .c-accent>:is(rect,circle,ellipse,polygon){fill:var(--accent-soft);stroke:var(--accent)}
+svg .c-ok:is(rect,circle,ellipse,polygon),svg .c-ok>:is(rect,circle,ellipse,polygon){fill:var(--ok-soft);stroke:var(--ok)}
+svg .c-warn:is(rect,circle,ellipse,polygon),svg .c-warn>:is(rect,circle,ellipse,polygon){fill:var(--warn-soft);stroke:var(--warn)}
+svg .c-bad:is(rect,circle,ellipse,polygon),svg .c-bad>:is(rect,circle,ellipse,polygon){fill:var(--bad-soft);stroke:var(--bad)}
+svg .c-gray:is(rect,circle,ellipse,polygon),svg .c-gray>:is(rect,circle,ellipse,polygon){fill:var(--surface-2);stroke:var(--border-2)}
+svg .c-accent>text{fill:var(--accent-text)}svg .c-ok>text{fill:var(--ok)}svg .c-warn>text{fill:var(--warn)}svg .c-bad>text{fill:var(--bad)}
+</style>
+</head>
+<body>
+<script>
+(function () {
+  'use strict';
+  var host = window.parent;
+  if (host === window) return;                       // 不在框架里（被直接打开）：什么都不做
+  var css = document.getElementById('folo-base').textContent;
+  var CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'";
+  // 小组件文档里最先运行的脚本：把内容高度和运行错误报给外面的页面。
+  var boot = function () {
+    var send = function (m) { m.folo = 1; parent.postMessage(m, '*'); };
+    addEventListener('error', function (e) { send({ t: 'error', msg: String((e && e.message) || 'script error').slice(0, 300) }); });
+    addEventListener('unhandledrejection', function (e) { send({ t: 'error', msg: String((e.reason && e.reason.message) || e.reason || 'promise rejected').slice(0, 300) }); });
+    var h = function () { send({ t: 'h', h: Math.ceil(document.body.getBoundingClientRect().height) }); };
+    var up = false;
+    var start = function () {
+      if (up) return; up = true;
+      h();
+      try { new ResizeObserver(h).observe(document.body); } catch (_) { setInterval(h, 500); }
+      send({ t: 'ready' });
+    };
+    addEventListener('load', start);
+    document.addEventListener('DOMContentLoaded', start);   // 后备：以防重写出来的文档不再触发 load
+  };
+  var used = false;
+  addEventListener('message', function (e) {
+    // 只接受一次、只接受外面那个页面发来的 init。来源是不透明的，e.origin 没法比，比的是 e.source。
+    if (used || e.source !== host) return;
+    var m = e.data;
+    if (!m || m.folo !== 1 || m.t !== 'init' || typeof m.html !== 'string') return;
+    used = true;
+    var vars = typeof m.vars === 'string' ? m.vars.replace(/[<>{}]/g, '') : '';
+    var doc = '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + CSP + '">' +
+      '<style>:root{' + vars + ';color-scheme:' + (m.dark ? 'dark' : 'light') + '}' + css + '</style>' +
+      '<script>(' + boot + ')();<\/script></head><body>' + m.html + '</body></html>';
+    // 用 document.write 重写整个文档：和原来的 srcdoc 一样按顺序解析并执行小组件里的内联脚本。
+    // document.open() 会清掉这个窗口上的监听器，所以之后这里不会再收任何 init。
+    document.open(); document.write(doc); document.close();
+  });
+  // 载入完成后告诉外面的页面可以发 init 了
+  addEventListener('load', function () { host.postMessage({ folo: 1, t: 'host' }, '*'); });
+})();
+</script>
+</body>
+</html>

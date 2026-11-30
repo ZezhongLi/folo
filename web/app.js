@@ -74,8 +74,23 @@ function codeBlock(code, lang) {
   const py = lang === 'python' || lang === 'py';
   return `<pre class="code">${lang ? `<span class="lang">${esc(lang.toUpperCase())}</span>` : ''}${py ? hlPy(code) : esc(code)}</pre>`;
 }
+// 行内 Markdown：行内代码、**粗体**、*斜体*、~~删除线~~、[文字](http 链接)、\* 这样的转义。
+// 不认下划线强调（_x_、__x__）：讲代码时 snake_case、__init__ 太常见，误伤比漏掉更糟。
 function fmt(s) {
-  return esc(s).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  // 已经定稿的片段先摘出来换成占位符：代码里的 * 不参与强调，强调里也可以包含代码
+  const keep = [];
+  const stash = h => '\u0000' + (keep.push(h) - 1) + '\u0000';
+  let h = esc(s).replace(/\u0000/g, '')
+    .replace(/`([^`\n]+)`/g, (_, c) => stash('<code>' + c + '</code>'))
+    .replace(/\\([*_`~|])/g, (_, c) => stash(c))
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, u) => stash('<a href="' + u + '" target="_blank" rel="noopener noreferrer">') + t + stash('</a>'))
+    .replace(/\*\*\*(?!\s)([^\n]+?)(?<!\s)\*\*\*/g, '<strong><em>$1</em></strong>')
+    .replace(/\*\*(?!\s)([^\n]+?)(?<!\s)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^A-Za-z0-9*\\])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![A-Za-z0-9*])/g, '$1<em>$2</em>')
+    .replace(/~~(?!\s)([^~\n]+?)(?<!\s)~~/g, '<del>$1</del>')
+    .replace(/&lt;br\s*\/?&gt;/gi, '<br>');
+  while (/\u0000\d+\u0000/.test(h)) h = h.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[i] ?? '');
+  return h;
 }
 function md(t) {
   const parts = String(t ?? '').split(/```([\w+-]*)[ \t]*\n([\s\S]*?)```/g);
@@ -86,23 +101,60 @@ function md(t) {
   }
   return out;
 }
+const MD_LI = /^(\s*)(\d+[.)]|[-*•])\s+(.*)$/, MD_HR = /^\s*([-*_])(\s*\1){2,}\s*$/, MD_H = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/, MD_ROW = /^\s*\|.*\|\s*$/;
+const mdIndent = l => l.match(/^\s*/)[0].replace(/\t/g, '    ').length;
+// 块级 Markdown，按行解析：标题、分隔线、列表（可嵌套、可被空行隔开、紧跟在一句话后面也算）、引用、表格、段落。
 function mdText(t) {
-  t = String(t ?? '').trim(); if (!t) return '';
-  return t.split(/\n{2,}/).map(p => {
-    const lines = p.split('\n');
-    const h = p.match(/^(#{1,4})\s+(.*)$/);
-    if (h && lines.length === 1) return `<h4>${fmt(h[2])}</h4>`;
-    if (lines.every(l => /^\s*(\d+[.)]|[-*•])\s+/.test(l))) {
-      const ord = /^\s*\d/.test(lines[0]);
-      return `<${ord ? 'ol' : 'ul'}>` + lines.map(l => '<li>' + fmt(l.replace(/^\s*(\d+[.)]|[-*•])\s+/, '')) + '</li>').join('') + `</${ord ? 'ol' : 'ul'}>`;
+  const L = String(t ?? '').replace(/\r/g, '').split('\n');
+  const blank = l => !l.trim();
+  const li = l => !MD_HR.test(l) && MD_LI.exec(l);
+  const table = i => MD_ROW.test(L[i]) && (MD_ROW.test(L[i + 1] ?? '') || MD_ROW.test(L[i - 1] ?? ''));
+  // 段落写到一半遇到这些行就结束：编号列表只有从 1 开始才算（"2023. 那年…" 不是列表）
+  const breaks = i => { const m = li(L[i]); return MD_HR.test(L[i]) || MD_H.test(L[i]) || /^>/.test(L[i]) || table(i) || (m && (!/\d/.test(m[2]) || parseInt(m[2], 10) === 1)); };
+  let i = 0;
+  function list(base) {
+    const first = li(L[i]), ord = /\d/.test(first[2]), start = ord ? parseInt(first[2], 10) : 1;
+    let items = '';
+    while (i < L.length) {
+      const m = li(L[i]);
+      if (!m || mdIndent(L[i]) < base || /\d/.test(m[2]) !== ord) break;
+      let body = fmt(m[3]), kids = '';
+      i++;
+      for (;;) {
+        let j = i; while (j < L.length && blank(L[j])) j++;
+        if (j >= L.length) { i = j; break; }
+        const n = li(L[j]), ind = mdIndent(L[j]);
+        if (n && ind >= base + 2) { i = j; kids += list(ind); continue; }          // 缩进更深的列表：子列表
+        if (n) { if (ind >= base && /\d/.test(n[2]) === ord) i = j; break; }        // 同级的下一项（中间可以隔空行）
+        if (ind >= base + 2 || (j === i && !breaks(j))) { body += '<br>' + fmt(L[j].trim()); i = j + 1; continue; }   // 这一项的续行
+        break;
+      }
+      items += '<li>' + body + kids + '</li>';
     }
-    if (lines.every(l => /^>\s?/.test(l))) return '<blockquote>' + lines.map(l => fmt(l.replace(/^>\s?/, ''))).join('<br>') + '</blockquote>';
-    if (lines.length > 1 && lines.every(l => /^\s*\|.*\|\s*$/.test(l))) {
-      const rows = lines.filter(l => !/^\s*\|[\s:|-]+\|\s*$/.test(l)).map(l => l.trim().slice(1, -1).split('|'));
-      return '<table>' + rows.map((r, i) => '<tr>' + r.map(c => `<${i ? 'td' : 'th'}>${fmt(c.trim())}</${i ? 'td' : 'th'}>`).join('') + '</tr>').join('') + '</table>';
+    return (ord ? '<ol' + (start > 1 ? ' start="' + num(start) + '"' : '') + '>' : '<ul>') + items + (ord ? '</ol>' : '</ul>');
+  }
+  let out = '';
+  while (i < L.length) {
+    const l = L[i];
+    if (blank(l)) { i++; continue; }
+    if (MD_HR.test(l)) { out += '<hr>'; i++; continue; }
+    const h = MD_H.exec(l);
+    if (h) { out += '<h4>' + fmt(h[1]) + '</h4>'; i++; continue; }
+    if (li(l)) { out += list(mdIndent(l)); continue; }
+    if (/^>/.test(l)) {
+      const q = []; while (i < L.length && /^>/.test(L[i])) q.push(fmt(L[i++].replace(/^>\s?/, '')));
+      out += '<blockquote>' + q.join('<br>') + '</blockquote>'; continue;
     }
-    return '<p>' + lines.map(l => { const hh = l.match(/^(#{1,4})\s+(.*)$/); return hh ? `<strong>${fmt(hh[2])}</strong>` : fmt(l); }).join('<br>') + '</p>';
-  }).join('');
+    if (table(i)) {
+      const rows = []; while (i < L.length && MD_ROW.test(L[i])) rows.push(L[i++]);
+      const cells = rows.filter(r => !/^\s*\|[\s:|-]+\|\s*$/.test(r)).map(r => r.trim().slice(1, -1).split(/(?<!\\)\|/));
+      out += '<table>' + cells.map((r, k) => '<tr>' + r.map(c => (k ? '<td>' : '<th>') + fmt(c.trim()) + (k ? '</td>' : '</th>')).join('') + '</tr>').join('') + '</table>'; continue;
+    }
+    const p = [fmt(l.trim())]; i++;
+    while (i < L.length && !blank(L[i]) && !breaks(i)) p.push(fmt(L[i++].trim()));
+    out += '<p>' + p.join('<br>') + '</p>';
+  }
+  return out;
 }
 
 // ---------- state ----------
@@ -837,7 +889,7 @@ function renderWrong() {
     ${list.map(w => { const q = w.question; return `<div class="card wcard">
       <div style="min-width:0"><div class="qmeta" style="margin-bottom:6px"><span class="chip">${lab(typeLabel, q.type)}</span>${q.kpIds.map(id => `<span class="chip accent">${esc(kpTitle(id))}</span>`).join('')}${w.addedAt === D.today ? '<span class="chip bad">今天新增</span>' : ''}<span class="faint" style="font-size:12px">错 ${num(w.times)} 次 · 最近 ${esc((w.last || '').slice(5))}</span></div>
         <div class="stem" style="font-size:14.5px">${md(q.stem)}</div>${q.code ? codeBlock(q.code) : ''}
-        <div class="muted" style="font-size:12.5px;margin-top:6px">${q.type === 'short' ? '参考答案：<span data-raw>' + fmt(q.reference || '') + '</span>' : `正确答案：<b style="color:var(--ok)">${arr(q.answer).map(k => esc(k) + '. ' + esc(optsOf(q).find(o => o.key === k)?.text || '')).join(U.lang === 'en' ? '; ' : '；')}</b>`}${q.explanation?.tip ? ' · ' + fmt(q.explanation.tip) : ''}</div></div>
+        <div class="muted" style="font-size:12.5px;margin-top:6px">${q.type === 'short' ? '参考答案：<span data-raw>' + fmt(q.reference || '') + '</span>' : `正确答案：<b style="color:var(--ok)">${arr(q.answer).map(k => esc(k) + '. ' + (q.code ? esc : fmt)(optsOf(q).find(o => o.key === k)?.text || '')).join(U.lang === 'en' ? '; ' : '；')}</b>`}${q.explanation?.tip ? ' · ' + fmt(q.explanation.tip) : ''}</div></div>
       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px"><div class="faint" style="font-size:12px;white-space:nowrap">连对 ${num(w.streak)}/2</div><div style="width:70px">${mbar(w.streak / 2, 'var(--ok)')}</div></div>
     </div>`; }).join('') || '<div class="card empty" style="margin-top:20px"><div class="big">错题本是空的</div>答错的题会自动出现在这里。</div>'}
   </div>`;

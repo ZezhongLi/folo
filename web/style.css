@@ -384,10 +384,17 @@ svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .pbody>*{flex-shrink:0}   /* 讲解卡片不能被压缩裁切 */
 .navfoot .path{overflow-wrap:anywhere}
 .opt .otext,.stem,.msg .bub,.xsec,.oreason{overflow-wrap:anywhere;min-width:0}
-.msg .bub h3,.msg .bub h4,.xsec h3,.xsec h4{font-size:13.5px;margin:.6em 0 .3em}
-.msg .bub blockquote,.xsec blockquote{margin:.4em 0;padding-left:10px;border-left:3px solid var(--border-2);color:var(--text-2)}
-.msg .bub table,.xsec table{border-collapse:collapse;font-size:12.5px;margin:.5em 0;display:block;overflow:auto}
-.msg .bub td,.msg .bub th,.xsec td,.xsec th{border:1px solid var(--border);padding:3px 8px}
+/* Markdown 渲染出来的元素：聊天、讲解、题干、讲义正文、提示框里都是一个样子 */
+:is(.msg .bub,.xsec,.stem,.ltext,.lcall) :is(h3,h4){font-size:13.5px;margin:.6em 0 .3em}
+.ltext h4{font-size:15px;font-weight:650;margin:1em 0 .4em}
+:is(.msg .bub,.xsec,.stem,.ltext,.lcall) blockquote{margin:.4em 0;padding-left:10px;border-left:3px solid var(--border-2);color:var(--text-2)}
+:is(.msg .bub,.xsec,.stem,.ltext,.lcall) table{border-collapse:collapse;font-size:12.5px;margin:.5em 0;display:block;overflow:auto}
+.ltext table{font-size:13.5px}
+:is(.msg .bub,.xsec,.stem,.ltext,.lcall) :is(td,th){border:1px solid var(--border);padding:3px 8px}
+:is(.msg .bub,.xsec,.stem,.ltext,.lcall) hr{border:0;border-top:1px solid var(--border);margin:.9em 0}
+:is(.msg .bub,.xsec,.stem,.ltext,.lcall) li :is(ul,ol){margin:.15em 0 .2em}
+:is(.msg .bub,.xsec,.stem,.ltext,.lcall) del{color:var(--text-3)}
+:is(.msg .bub,.xsec,.stem,.ltext,.lcall,.oreason,.notecard,.lone,.lpit,.lchk,.lsteps,.ltable,.lcap,figcaption) a{color:var(--accent-text);text-decoration:underline;text-underline-offset:2px}
 .topic-btn .tname{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .backdrop{display:none;position:fixed;inset:52px 0 0 0;background:rgba(0,0,0,.32);z-index:39}
 .banner{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:12px;font-size:13.5px;margin-bottom:16px;flex-wrap:wrap}

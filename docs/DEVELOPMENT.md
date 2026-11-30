@@ -1,0 +1,54 @@
+# Development notes
+
+Folo has no dependencies and no build step. You need Node.js 20 or later.
+
+```bash
+git clone https://github.com/ZezhongLi/folo.git
+cd folo
+npm test                              # runs every test
+node bin/folo.js demo                 # the page with a built-in mock agent
+node bin/folo.js init ~/my-studies    # a real study folder that runs from this checkout
+```
+
+The screenshots in the README are in `docs/screenshots/`. They show sample data, in English, at 1280 × 800 and 2× scale.
+
+## The study folder
+
+```
+folo.json                 workspace settings (current topic, port, UI language, background Claude)
+topics/<topic>/
+  topic.json  syllabus.json    topic info, map of points
+  plan.json                    plan and daily schedule
+  mastery.json                 mastery, review box and next review date per point
+  progress.json                questions done per day
+  wrongbook.json               mistakes book
+  notes/<point>.md             misconceptions and key points Claude noted
+  sources/                     registered material; sources/files/ holds uploads
+  lessons/<point>.json         lessons
+  chat/assistant.jsonl         conversation with the assistant
+  sets/<date-n>/               questions, answers and per-question threads
+.folo/                    runtime files (event queue, background log, source index)
+.trash/                   reset or deleted topics and sets; never emptied automatically
+```
+
+## Code layout
+
+| Path | What it does |
+|---|---|
+| `server/index.js` | Entry point: HTTP server, MCP on stdio, attaches to a running service for the same folder |
+| `server/app.js` `core.js` | Browser actions, agent tools, event queue, state snapshot |
+| `server/engine.js` | Pure functions: validation, grading, mastery, review, scheduling |
+| `server/store.js` `util.js` `nodefs.js` | File storage and helpers |
+| `server/lesson.js` | Validates lessons and filters the SVG and widgets Claude writes |
+| `server/bundle.js` | Export and import |
+| `server/sources.js` | Your own material: walking folders, reading PDFs, indexing, search, quote checking |
+| `server/tools.js` `mcp.js` `http.js` | Tool definitions, MCP protocol, HTTP and SSE |
+| `server/voice.js` | Finds a local Whisper and transcribes recordings |
+| `server/background.js` | Background Claude |
+| `server/demo-*.js` | Mock agent, question bank and lesson for demo mode |
+| `web/` | The page (plain JavaScript, no build step); `i18n.js` is the English dictionary |
+| `bin/folo.js` | Command line: `install`, `init`, `setup`, `where`, `open`, `voice`, `demo`, `serve`, `stop`, `export`, `import` |
+| `templates/` | The `/learn` skill and instructions written into a study folder |
+| `tests/` | `npm test`; background tests use a fake `claude` and never start the real one |
+
+The source language of the page text and of the code comments is Chinese. English page text is translated in `web/i18n.js`, and `tests/ui-language.test.js` fails if any Chinese is left in the English page.

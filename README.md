@@ -4,7 +4,9 @@ English · [中文](README.zh-CN.md)
 
 <img src="docs/logo/folo-lockup.svg" alt="Folo" width="220">
 
-A local AI study system. Type `/learn` in Claude Code and a study page opens in your browser: Claude writes the questions, explains, grades and answers follow-ups, and you work in the browser. All your data stays in a folder on your own computer.
+**Learn anything with Claude Code as your tutor.** Type `/learn` in Claude Code and a study page opens in your browser. Claude plans the topic with you, writes short lessons and practice questions, explains your mistakes and answers follow-ups. You study in the browser, and all your data stays in a folder on your own computer.
+
+![A practice question in Folo: the answer is marked, and Claude explains the mistake in the side panel](docs/screenshots/practice.png)
 
 - No API key: it uses your Claude Code subscription.
 - No `npm install`: zero dependencies, Node 20 or later.
@@ -68,15 +70,25 @@ node ~/.folo/app/bin/folo.js where     # show where your study data is
 
 **Topics, plans and pace.** Create a topic and Claude drafts a map of what to learn and a plan. Each topic is either *Self-paced* (an ordered path with no dates and no "behind") or *Scheduled* (a calendar with daily targets, where you can catch up on a missed day or study ahead). You can switch at any time without losing anything. Reviews follow real spacing (1, 2, 4, 7, 15 days) in both.
 
+| Today | Plan |
+|---|---|
+| ![The Today page: today's tasks, progress and streak](docs/screenshots/today.png) | ![The Plan page: a two-week calendar of topics](docs/screenshots/plan.png) |
+
 **Placement quiz (optional).** About 10 questions sampled from easy to hard. Claude uses the result to trim what you already know and start the plan where you actually are.
 
 **Lessons before practice.** Each point has a short lesson written for you: the one-line idea, the core concept with drawings, code walked through step by step, common pitfalls, a cheat sheet and an ungraded self-check. Lessons can include step-through diagrams and small interactive widgets. Widgets run in an isolated frame with no network access and no access to the page or your data. Lessons are never graded; mastery comes only from answering questions.
+
+![A lesson: the idea in one line, then the core concept with a diagram](docs/screenshots/lesson.png)
 
 **Practice.** Multiple choice, fill-in and short answer. Objective questions are graded by fixed rules, not by the AI. Each question has a side panel for hints and follow-up questions. Sets can be timed.
 
 **Learn from your own material.** Add PDFs with a text layer, folders of Markdown or text notes, or code repositories. Folo reads and indexes them itself, and Claude reads only the pages or lines it needs. Every question on such a point must carry a sentence quoted from the material, which Folo checks word for word; questions whose quote cannot be found are rejected. Files that look like secrets (`.env`, private keys, files with API keys) and anything ignored by `.gitignore` are skipped, and whole disks, home directories and dot folders cannot be added. When Claude suggests a path in the terminal, nothing is read until you confirm it on the Sources page.
 
 **Mistakes, stats and editing.** A mistakes book, daily volume and accuracy charts, a mastery heat map, and a history of sets. You can edit the topic map by hand, and rename, reset, restart, archive or delete a topic. Reset and delete move the old data to `.trash/` in your study folder; nothing is destroyed automatically.
+
+| Topics map | Stats | Mistakes |
+|---|---|---|
+| ![The topics map with mastery per point](docs/screenshots/topics-map.png) | ![Questions and accuracy per day](docs/screenshots/stats.png) | ![The mistakes book](docs/screenshots/mistakes.png) |
 
 **Voice input (optional).** If a local Whisper is installed (`brew install whisper-cpp` plus a model in `~/.folo/models/`), a microphone button appears in the input boxes. Audio is transcribed on your machine and never uploaded. Run `node ~/.folo/app/bin/folo.js voice` to see whether it was found and why not. Folo never downloads a model for you.
 
@@ -114,46 +126,9 @@ Claude Code ──MCP (stdio)──► folo service ◄──HTTP + SSE──►
 - While Claude is offline, events queue. Answering objective questions, reading explanations and redoing mistakes never need Claude.
 - Grading of objective questions, mastery, spaced review and scheduling are computed by the service with fixed rules.
 
-## The study folder
+## For developers
 
-```
-folo.json                 workspace settings (current topic, port, UI language, background Claude)
-topics/<topic>/
-  topic.json  syllabus.json    topic info, map of points
-  plan.json                    plan and daily schedule
-  mastery.json                 mastery, review box and next review date per point
-  progress.json                questions done per day
-  wrongbook.json               mistakes book
-  notes/<point>.md             misconceptions and key points Claude noted
-  sources/                     registered material; sources/files/ holds uploads
-  lessons/<point>.json         lessons
-  chat/assistant.jsonl         conversation with the assistant
-  sets/<date-n>/               questions, answers and per-question threads
-.folo/                    runtime files (event queue, background log, source index)
-.trash/                   reset or deleted topics and sets; never emptied automatically
-```
-
-## Code layout
-
-| Path | What it does |
-|---|---|
-| `server/index.js` | Entry point: HTTP server, MCP on stdio, attaches to a running service for the same folder |
-| `server/app.js` `core.js` | Browser actions, agent tools, event queue, state snapshot |
-| `server/engine.js` | Pure functions: validation, grading, mastery, review, scheduling |
-| `server/store.js` `util.js` `nodefs.js` | File storage and helpers |
-| `server/lesson.js` | Validates lessons and filters the SVG and widgets Claude writes |
-| `server/bundle.js` | Export and import |
-| `server/sources.js` | Your own material: walking folders, reading PDFs, indexing, search, quote checking |
-| `server/tools.js` `mcp.js` `http.js` | Tool definitions, MCP protocol, HTTP and SSE |
-| `server/voice.js` | Finds a local Whisper and transcribes recordings |
-| `server/background.js` | Background Claude |
-| `server/demo-*.js` | Mock agent, question bank and lesson for demo mode |
-| `web/` | The page (plain JavaScript, no build step); `i18n.js` is the English dictionary |
-| `bin/folo.js` | Command line: `install`, `init`, `setup`, `where`, `open`, `voice`, `demo`, `serve`, `stop`, `export`, `import` |
-| `templates/` | The `/learn` skill and instructions written into a study folder |
-| `tests/` | `npm test`; background tests use a fake `claude` and never start the real one |
-
-The source language of the page text and of the code comments is Chinese. English page text is translated in `web/i18n.js`, and `tests/ui-language.test.js` fails if any Chinese is left in the English page.
+The layout of the study folder, the code layout and how to run the tests are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Feedback and contributing
 

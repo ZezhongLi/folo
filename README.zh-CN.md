@@ -6,6 +6,18 @@
 
 不需要 API Key（用的是 Claude Code 的订阅额度），不需要 `npm install`（零依赖，Node ≥ 20）。
 
+![做题页：答案已判分，Claude 在右侧面板里解释错在哪里](docs/screenshots/practice.png)
+
+| 今日 | 讲义 | 计划 |
+|---|---|---|
+| ![今日页：今天的任务、进度和连续天数](docs/screenshots/today.png) | ![讲义：一句话要点，加上带图示的核心概念](docs/screenshots/lesson.png) | ![计划页：两周的日历](docs/screenshots/plan.png) |
+
+| 知识点 | 统计 | 错题本 |
+|---|---|---|
+| ![知识点树和每个知识点的掌握度](docs/screenshots/topics-map.png) | ![每天的做题量和正确率](docs/screenshots/stats.png) | ![错题本](docs/screenshots/mistakes.png) |
+
+截图用的是英文界面和示例数据；界面可以在右上角的设置里切换成中文。
+
 ## 安装（一条命令）
 
 需要 Node.js 20 或更高版本，以及 Claude Code（命令行或桌面 App 的 Code 标签页都可以）。

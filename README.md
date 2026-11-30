@@ -2,7 +2,10 @@
 
 English · [中文](README.zh-CN.md)
 
-<img src="docs/logo/folo-lockup.svg" alt="Folo" width="220">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/folo-lockup-en-dark.svg">
+  <img src="docs/logo/folo-lockup-en.svg" alt="Folo" width="150">
+</picture>
 
 **Learn anything with Claude Code as your tutor.** Type `/learn` in Claude Code and a study page opens in your browser. Claude plans the topic with you, writes short lessons and practice questions, explains your mistakes and answers follow-ups. You study in the browser, and all your data stays in a folder on your own computer.
 

@@ -10,6 +10,7 @@ import { normalizeLesson, lessonLength, SECTION_ORDER } from './lesson.js';
 
 const BUSY_GRACE_MS = 150_000; // Agent 最后一次调用工具后，多久内仍视为"处理中"
 const MODE_LABEL = { mixed: '混合', new: '新题', review: '到期复习', wrong: '错题重练', placement: '摸底测试' };
+const MODE_LABEL_EN = { '混合': 'Mixed', '新题': 'New', '到期复习': 'Due review', '错题重练': 'Redo mistakes', '摸底测试': 'Placement quiz' };   // 和 web/i18n.js 里的译名一致
 const LANG_NAMES = { zh: 'Simplified Chinese (简体中文)', en: 'English', ja: 'Japanese (日本語)', ko: 'Korean (한국어)', es: 'Spanish', fr: 'French', de: 'German' };
 const langName = c => LANG_NAMES[c] || c || LANG_NAMES.zh;
 /** 页面和按钮在屏幕上的名字（界面只有中文和英文两种）。Agent 提到它们时要用学习者看到的那个名字。 */
@@ -143,6 +144,12 @@ export class App {
     const done = this.events.filter(e => e.status !== 'pending' && e.status !== 'processing').slice(-100);
     this.events = [...done, ...live].sort((a, b) => a.n - b.n);
     this.store.writeEvents(this.events);
+  }
+  /** 题组标题存的是中文；界面是英文时，给 Claude 的是学习者屏幕上看到的英文标题，免得它在英文消息里写出中文。 */
+  setTitleForAgent(title) {
+    if (this.store.config().uiLanguage !== 'en') return title;
+    const m = /^第 (\d+) 组 · (.+)$/.exec(title || '');
+    return m ? `Set ${m[1]} · ${MODE_LABEL_EN[m[2]] || m[2]}` : MODE_LABEL_EN[title] || title;
   }
   /** 学习者屏幕上的页面名和按钮名（跟随界面语言；自定进度的主题里"计划"页叫"路径"）。 */
   uiNames(tid) {
@@ -877,7 +884,7 @@ export class App {
         const c = this.ctx(tid);
         const titles = Object.fromEntries(E.flattenPoints(c.syllabus).map(p => [p.id, `${p.chapterTitle} / ${p.title}`]));
         this.enqueue('set.finished', {
-          topicId: tid, setId, title: s.meta.title, placement: true,
+          topicId: tid, setId, title: this.setTitleForAgent(s.meta.title), placement: true,
           score: Math.round(s.meta.score * 100), total: s.meta.total, answered: answered.length,
           correct: answered.filter(q => s.answers[q.id].correct).length,
           results: s.questions.map(q => {
@@ -895,7 +902,7 @@ export class App {
       const c = this.ctx(tid);
       const kpIds = [...new Set(answered.flatMap(q => q.kpIds))];
       this.enqueue('set.finished', {
-        topicId: tid, setId, title: s.meta.title,
+        topicId: tid, setId, title: this.setTitleForAgent(s.meta.title),
         score: Math.round(s.meta.score * 100), total: s.meta.total, answered: answered.length,
         correct: answered.filter(q => s.answers[q.id].correct).length,
         wrong: answered.filter(q => !s.answers[q.id].correct && !s.answers[q.id].grading).map(q => ({

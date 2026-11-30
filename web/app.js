@@ -1429,6 +1429,8 @@ let lastKey = null, lastAnim = null, composing = false, pendingRender = false;
 function render(scrollTop) {
   if (!D) return;
   if (composing) { pendingRender = true; return; }   // 输入法正在组字时不重绘，避免打断输入
+  document.documentElement.lang = U.lang === 'en' ? 'en' : 'zh-CN';   // 标签页标题和文档语言跟着界面语言走
+  document.title = U.lang === 'en' ? 'Folo' : '随学 · Folo';
   const active = document.activeElement, focusId = active && active.id, selStart = active && active.selectionStart;
   const pb = document.getElementById('pbody'), pScroll = pb ? pb.scrollTop : 0;
   const pAtBottom = !pb || pb.scrollHeight - pb.scrollTop - pb.clientHeight < 48;   // 重绘前是否停在对话末尾

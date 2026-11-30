@@ -4,7 +4,7 @@
   等它说"好了"之后用 postMessage 发来一条 init 消息（小组件的 HTML、主题颜色变量、明暗），
   这里把小组件写进自己这个文档并运行，再把内容高度、ready 和运行错误报回去。
 
-  小组件是 Claude 写的代码，不可信。这个文件要带着自己的响应头发出去（见 web/_headers 和 server/http.js）：
+  小组件是 Claude 写的代码，不可信。这个文件要带着自己的响应头发出去（见 server/http.js）：
     Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:
   有了 sandbox，即使有人直接打开这个地址，它的来源也是不透明的，碰不到同一个域名下的页面和 Cookie。
   下面的 <meta> 是同一份策略的后备（meta 里不能写 sandbox），响应头缺了也不会放开联网。

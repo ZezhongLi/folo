@@ -26,7 +26,7 @@ test('init --install copies the program to FOLO_HOME and points the workspace th
   const home = path.join(tmp(), 'app'), ws = tmp();
   t.after(() => { fs.rmSync(path.dirname(home), { recursive: true, force: true }); fs.rmSync(ws, { recursive: true, force: true }); });
   const out = run(CLI, ['init', ws, '--install'], { FOLO_HOME: home });
-  assert.match(out, /随学已安装到/);
+  assert.match(out, /Folo installed to/);
   assert.equal(mcp(ws)[0], path.join(home, 'server', 'index.js'));
   for (const f of ['bin/folo.js', 'server/index.js', 'server/core.js', 'web/app.js', 'web/style.css', 'templates/skill/SKILL.md', 'package.json']) assert.ok(fs.existsSync(path.join(home, f)), f);
   assert.ok(!fs.existsSync(path.join(home, 'tests')), '测试文件不需要安装');
@@ -60,7 +60,7 @@ test('the installed copy starts and serves the UI', async t => {
   assert.equal(ping?.app, 'folo');
   assert.equal(ping.workspace, ws);
   const html = await (await fetch(`http://127.0.0.1:${port}/`)).text();
-  assert.match(html, /随学/);
+  assert.match(html, /Folo/);
 });
 
 test('global skill: install, first-run question data, setup, and tool calls over the CLI', async t => {
@@ -71,7 +71,7 @@ test('global skill: install, first-run question data, setup, and tool calls over
   t.after(() => { try { if (pid) process.kill(pid); } catch { /* 已退出 */ } fs.rmSync(base, { recursive: true, force: true }); });
 
   const outText = run(CLI, ['install', '--install'], env);
-  assert.match(outText, /输入 \/learn/);
+  assert.match(outText, /Type \/learn/);
   const skill = fs.readFileSync(path.join(env.FOLO_SKILLS_DIR, 'learn', 'SKILL.md'), 'utf8');
   assert.match(skill, /^---\nname: learn\n/);
   assert.ok(!skill.includes('{{FOLO}}'), '占位符应被替换成真实命令');
@@ -83,7 +83,7 @@ test('global skill: install, first-run question data, setup, and tool calls over
   const cli = args => JSON.parse(execFileSync(process.execPath, [installed, ...args], { env: { ...process.env, ...env }, cwd, encoding: 'utf8' }));
   const w0 = cli(['where']);
   assert.equal(w0.configured, false);
-  assert.ok(w0.suggested.endsWith(path.join('Documents', '随学')));
+  assert.ok(w0.suggested.endsWith(path.join('Documents', 'Folo')));
   assert.throws(() => cli(['call', 'get_context']), e => /not_configured/.test(e.stdout));
 
   // 用户选定位置
@@ -117,6 +117,6 @@ test('global skill: install, first-run question data, setup, and tool calls over
   assert.match(skill, /可点击的 Markdown 链接/);
 
   // 停止后台服务
-  assert.match(execFileSync(process.execPath, [installed, 'stop'], { env: { ...process.env, ...env }, cwd, encoding: 'utf8' }), /已停止/);
+  assert.match(execFileSync(process.execPath, [installed, 'stop'], { env: { ...process.env, ...env }, cwd, encoding: 'utf8' }), /Stopped/);
   pid = null;
 });

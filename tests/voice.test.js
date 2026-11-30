@@ -79,7 +79,7 @@ test('folo voice: reports what it found, or how to set it up', t => {
   const CLI = path.join(path.dirname(SERVER), '..', 'bin', 'folo.js');
   const runCli = env => spawnSync(process.execPath, [CLI, 'voice'], { env: { ...process.env, FOLO_CONFIG: path.join(dir, 'none.json'), ...env }, encoding: 'utf8' }).stdout;
   const ok = runCli({ PATH: f.bin, FOLO_WHISPER_MODEL: f.model });
-  assert.match(ok, /语音输入：可用/); assert.ok(ok.includes(f.model));
+  assert.match(ok, /Voice input: available/); assert.ok(ok.includes(f.model));
   const off = runCli({ FOLO_VOICE: 'off' });
-  assert.match(off, /已关闭/);
+  assert.match(off, /switched off/);
 });

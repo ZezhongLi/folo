@@ -1,7 +1,7 @@
-# 随学学习文件夹
+# Folo study folder
 
-这是一个随学学习工作区。输入 `/learn` 开始或继续学习：Claude 会打开浏览器里的学习界面，并持续响应你在浏览器里的操作。
+This is a Folo study folder. Type `/learn` to start or continue studying: Claude opens the study page in your browser and keeps responding to what you do there.
 
-- 数据都在 `topics/<主题>/` 下（知识点树、计划、掌握度、每组题目和作答、对话、笔记）。
-- 不要手动编辑 `topics/` 里的数据文件，请通过 `folo` MCP 工具读写（`get_context`、`get_detail`、`save_plan` 等）。
-- 需要查看进度时，先调用 `get_context`。
+- The data is under `topics/<topic>/` (topics map, plan, mastery, question sets and answers, conversations, notes).
+- Do not edit the data files in `topics/` by hand. Read and write them through the `folo` MCP tools (`get_context`, `get_detail`, `save_plan` and so on).
+- To look at progress, call `get_context` first.

@@ -1,7 +1,7 @@
 {
   "name": "folo",
   "version": "0.1.0",
-  "description": "随学（Folo）：本地 AI 学习系统：Claude Code 出题与讲解，浏览器里作答与问答，数据全部存在本地文件夹",
+  "description": "Folo: a local AI study system. Claude Code writes the questions and explains; you answer and ask in the browser; all data stays in a local folder",
   "type": "module",
   "bin": {
     "folo": "bin/folo.js"

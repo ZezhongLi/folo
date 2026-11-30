@@ -126,7 +126,7 @@ test('bundle: folo export and folo import move a study folder from the command l
   seed(new Store(from, fs));
   new Store(to, fs);
   const folo = (...args) => execFileSync(process.execPath, [path.join(HERE, '..', 'bin', 'folo.js'), ...args], { encoding: 'utf8', env: { ...process.env, FOLO_CONFIG: path.join(to, 'none.json') } });
-  assert.match(folo('export', file, '--workspace', from), /1 个主题/);
+  assert.match(folo('export', file, '--workspace', from), /Exported 1 topic/);
   assert.match(folo('import', file, '--workspace', to), /Fractions/);
   assert.deepEqual(tree(path.join(to, 'topics')), tree(path.join(from, 'topics')));
   assert.throws(() => folo('import', path.join(from, 'folo.json'), '--workspace', to), /不是随学的导出文件/);

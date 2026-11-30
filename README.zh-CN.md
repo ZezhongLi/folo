@@ -28,7 +28,7 @@ npx github:ZezhongLi/folo install
 
 这条命令把程序安装到 `~/.folo/app`，并安装一个全局的 `/learn` 技能。之后在**任何** Claude Code 会话里输入 `/learn` 就能开始。
 
-**第一次使用时，Claude 会先问你学习数据想存放在哪个文件夹**（默认 `~/Documents/随学`），之后不再询问。想换位置：`node ~/.folo/app/bin/folo.js setup <新文件夹>`。
+**第一次使用时，Claude 会先问你学习数据想存放在哪个文件夹**（默认 `~/Documents/Folo`），之后不再询问。想换位置：`node ~/.folo/app/bin/folo.js setup <新文件夹>`。
 
 - **升级**：重新运行一次同样的 `install` 命令。学习数据不会受影响。
 - **换安装位置**：设置环境变量 `FOLO_HOME`。

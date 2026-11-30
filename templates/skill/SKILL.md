@@ -1,6 +1,6 @@
 ---
 name: learn
-description: 启动或继续随学学习会话：打开浏览器学习界面，然后循环等待并处理用户在浏览器里的操作（出题、讲解、判分、答疑、制定计划）。当用户说"开始学习"、"继续学习"、"/learn"时使用。
+description: Start or continue a Folo study session (open the study page in the browser, then keep handling what the learner does there by writing questions, explaining, grading, answering and planning). Use when the user says "start studying", "continue studying" or "/learn". 启动或继续随学学习会话：打开浏览器学习界面，然后循环等待并处理用户在浏览器里的操作（出题、讲解、判分、答疑、制定计划）。当用户说"开始学习"、"继续学习"、"/learn"时使用。
 ---
 
 # 随学学习会话

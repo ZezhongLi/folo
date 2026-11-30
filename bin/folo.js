@@ -13,7 +13,7 @@
 //   folo export [文件]  把所有主题导出成一个文件（备份，或者搬到另一台电脑）
 //   folo import <文件>  把导出的文件放回学习文件夹（已有的同名主题会先进回收站）
 //
-// 一条命令安装：npx github:ZezhongLi/folo init ~/我的学习
+// 一条命令安装：npx github:ZezhongLi/folo init ~/my-studies
 //   通过 npx 运行时，程序在一个随时会被清理的缓存目录里，所以 init 会先把程序复制到
 //   固定位置（默认 ~/.folo/app，可用环境变量 FOLO_HOME 修改），再让学习文件夹的配置指向那里。
 //   从 git clone 下来的目录直接运行时则原地使用；加 --install 可以强制复制。
@@ -85,8 +85,8 @@ function init(dir, { quiet = false } = {}) {
   writeIfChanged(path.join(ws, '.gitignore'), '.folo/\n', { keep: true });
   if (!fs.existsSync(path.join(ws, 'folo.json'))) fs.writeFileSync(path.join(ws, 'folo.json'), JSON.stringify({ version: 1, currentTopic: null, port: 4317, uiLanguage: 'zh' }, null, 2) + '\n');
   if (quiet) return ws;
-  if (installed) console.log(`随学已安装到：${installed}`);
-  console.log(`学习工作区已就绪：${ws}\n\n开始学习：\n  cd "${ws}"\n  claude\n  然后输入 /learn\n\n升级，或者移动了这个文件夹之后：重新运行一次同样的 init 命令即可，学习数据不会受影响。`);
+  if (installed) console.log(`Folo installed to: ${installed}`);
+  console.log(`Study folder ready: ${ws}\n\nTo start:\n  cd "${ws}"\n  claude\n  then type /learn\n\nTo upgrade, or after moving this folder: run the same init command again. Study data is not touched.`);
 }
 function run(dir, extra) {
   const ws = path.resolve(expand(dir || '.'));
@@ -112,10 +112,14 @@ function resolveWorkspace() {
 }
 /** 在常见位置找找有没有已经存在的学习文件夹，首次设置时可以直接选 */
 function findExisting() {
-  const roots = [path.join(os.homedir(), 'Documents', '随学'), path.join(os.homedir(), '随学'), path.join(os.homedir(), 'Documents', 'folo'), path.join(os.homedir(), 'folo')];
-  const found = [];
+  // 「随学」是早期版本的默认文件夹名，仍然要找得到
+  const roots = ['Folo', 'folo', '随学'].flatMap(n => [path.join(os.homedir(), 'Documents', n), path.join(os.homedir(), n)]);
+  const found = [], seen = new Set();
   for (const r of roots) {
     if (!fs.existsSync(r)) continue;
+    const st = fs.statSync(r), id = `${st.dev}:${st.ino}`;   // 不区分大小写的磁盘上 Folo 和 folo 是同一个文件夹
+    if (seen.has(id)) continue;
+    seen.add(id);
     if (isWorkspace(r)) found.push(r);
     try { for (const d of fs.readdirSync(r, { withFileTypes: true })) if (d.isDirectory() && !d.name.startsWith('.') && isWorkspace(path.join(r, d.name))) found.push(path.join(r, d.name)); } catch { /* 读不了就跳过 */ }
   }
@@ -124,10 +128,10 @@ function findExisting() {
 function where() {
   const ws = resolveWorkspace();
   if (ws) return out({ configured: true, workspace: ws });
-  out({ configured: false, existing: findExisting(), suggested: path.join(os.homedir(), 'Documents', '随学'), next: 'Ask the learner where to keep their study data, then run: folo setup <folder>' });
+  out({ configured: false, existing: findExisting(), suggested: path.join(os.homedir(), 'Documents', 'Folo'), next: 'Ask the learner where to keep their study data, then run: folo setup <folder>' });
 }
 function setup(dir) {
-  if (!dir) { console.error('用法：folo setup <目录>'); process.exit(1); }
+  if (!dir) { console.error('Usage: folo setup <folder>'); process.exit(1); }
   const ws = init(dir, { quiet: true });
   fs.mkdirSync(path.dirname(CONFIG), { recursive: true });
   fs.writeFileSync(CONFIG, JSON.stringify({ ...readConfig(), workspace: ws }, null, 2) + '\n');
@@ -139,7 +143,7 @@ function installGlobal() {
   const dest = path.join(SKILLS_DIR, 'learn', 'SKILL.md');
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(dest, skill);
-  console.log(`随学已安装。\n  程序：${app}\n  技能：${dest}\n\n在任何 Claude Code 会话里（命令行或桌面 App 的 Code 标签页）输入 /learn 即可开始。\n第一次使用时，Claude 会先问你学习数据想存放在哪里。\n\n升级：重新运行一次同样的 install 命令。`);
+  console.log(`Folo is installed.\n  Program: ${app}\n  Skill: ${dest}\n\nType /learn in any Claude Code session (the command line or the Code tab of the desktop app) to start.\nThe first time, Claude asks where to keep your study data.\n\nTo upgrade: run the same install command again.`);
 }
 
 async function ping(port) {
@@ -160,7 +164,7 @@ async function ensureServer(ws) {
   const child = spawn(process.execPath, [SERVER, '--workspace', ws, '--http-only'], { detached: true, stdio: 'ignore' });
   child.unref();
   for (let i = 0; i < 60 && !s; i++) { await new Promise(r => setTimeout(r, 150)); s = await findServer(ws); }
-  if (!s) throw new Error('无法启动随学服务');
+  if (!s) throw new Error('Could not start the Folo service');
   return s;
 }
 async function readStdin() {
@@ -171,7 +175,7 @@ async function readStdin() {
 async function call() {
   const positional = rest.filter((a, i) => !a.startsWith('--') && rest[i - 1] !== '--workspace');
   const tool = positional[0];
-  if (!tool) { console.error('用法：folo call <工具名> [JSON 参数]'); process.exit(1); }
+  if (!tool) { console.error('Usage: folo call <tool> [JSON arguments]'); process.exit(1); }
   const ws = resolveWorkspace();
   if (!ws) { out({ error: 'not_configured', next: 'Run "folo where", ask the learner where to keep their study data, then "folo setup <folder>".' }); process.exit(2); }
   const raw = (positional[1] ?? await readStdin()).trim();
@@ -201,64 +205,64 @@ async function openUi() {
       c.unref();
     });
   }
-  out({ url: server.url, opened, tell_user: `学习页面：${server.url}` });
+  out({ url: server.url, opened, tell_user: `Study page: ${server.url}` });
 }
 /** 语音输入的状态：有没有找到本地 Whisper 和模型；没有的话告诉用户怎么装。 */
 async function voiceStatus() {
   const { detectVoice } = await import(path.join(HOME, 'server', 'voice.js'));
   const v = detectVoice(process.env, { fresh: true });
   if (v.available) {
-    console.log(`语音输入：可用\n  引擎：${v.engine}\n  程序：${v.bin}\n  模型：${v.model}\n\n学习页面的输入框里会出现麦克风按钮。如果页面已经开着，重启一次服务（folo stop，然后重新 /learn）并刷新页面。`);
+    console.log(`Voice input: available\n  Engine: ${v.engine}\n  Program: ${v.bin}\n  Model: ${v.model}\n\nA microphone button appears in the input boxes of the study page. If the page is already open, restart the service (folo stop, then /learn again) and refresh the page.`);
     return;
   }
   const off = /^(off|0|false)$/i.test(process.env.FOLO_VOICE || '');
-  console.log(off ? '语音输入：已关闭（环境变量 FOLO_VOICE=off）。' : `语音输入：不可用——没有找到"本地 Whisper 命令行工具 + 已下载的模型"。
+  console.log(off ? 'Voice input: switched off (environment variable FOLO_VOICE=off).' : `Voice input: not available. No local Whisper command-line tool with a downloaded model was found.
 
-在 macOS 上启用（推荐 whisper.cpp）：
-  1. 安装命令行工具：
+To enable it on macOS (whisper.cpp is recommended):
+  1. Install the command-line tool:
        brew install whisper-cpp
-  2. 准备一个模型，放到 ~/.folo/models/（任选一个；已经用其他听写软件下载过 ggml 模型的话可以跳过）：
+  2. Put a model in ~/.folo/models/ (any one; skip this if another dictation app already downloaded a ggml model):
        mkdir -p ~/.folo/models
        curl -L -o ~/.folo/models/ggml-large-v3-turbo-q5_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
-     （约 550 MB，中英文都好；想要更小更快可以换成 ggml-small.bin（约 470 MB）或 ggml-base.bin（约 140 MB））
-  3. 再运行一次 folo voice 确认，然后重启服务并刷新学习页面。
+     (about 550 MB. For something smaller and faster use ggml-small.bin, about 470 MB, or ggml-base.bin, about 140 MB.)
+  3. Run folo voice again to confirm, then restart the service and refresh the study page.
 
-详细说明见 README 的"语音输入"一节。`);
+See "Voice input" in the README for details.`);
 }
 async function stop() {
   const ws = resolveWorkspace();
   const s = ws && await findServer(ws);
-  if (!s) return console.log('没有在运行的随学服务。');
-  try { process.kill(s.pid); console.log(`已停止（${s.url}）。`); } catch (e) { console.error('停止失败：' + e.message); process.exit(1); }
+  if (!s) return console.log('No Folo service is running.');
+  try { process.kill(s.pid); console.log(`Stopped (${s.url}).`); } catch (e) { console.error('Could not stop it: ' + e.message); process.exit(1); }
 }
 
 // ---------- 导出和导入 ----------
 const positionals = () => rest.filter((a, i) => !a.startsWith('--') && rest[i - 1] !== '--workspace');
 async function openStore() {
   const ws = resolveWorkspace();
-  if (!ws) { console.error('还没有设置学习文件夹。先运行 folo setup <目录>，或者加上 --workspace <目录>。'); process.exit(1); }
+  if (!ws) { console.error('No study folder is set. Run folo setup <folder> first, or add --workspace <folder>.'); process.exit(1); }
   const { Store } = await import(path.join(HOME, 'server', 'store.js'));
   return { ws, store: new Store(ws, fs), bundle: await import(path.join(HOME, 'server', 'bundle.js')) };
 }
 async function exportData() {
   const { ws, store, bundle } = await openStore();
   const b = bundle.exportBundle(store);
-  if (!b.topics.length) { console.error(`学习文件夹里还没有主题：${ws}`); process.exit(1); }
+  if (!b.topics.length) { console.error(`There are no topics in the study folder yet: ${ws}`); process.exit(1); }
   const file = path.resolve(expand(positionals()[0] || `folo-export-${new Date().toISOString().slice(0, 10)}.json`));
   fs.writeFileSync(file, JSON.stringify(b));
-  console.log(`已导出 ${b.topics.length} 个主题（${Object.keys(b.files).length} 个文件）：${file}\n${b.topics.map(t => `  - ${t.title}`).join('\n')}`);
+  console.log(`Exported ${b.topics.length} topic(s), ${Object.keys(b.files).length} file(s): ${file}\n${b.topics.map(t => `  - ${t.title}`).join('\n')}`);
 }
 async function importData() {
   const file = positionals()[0];
-  if (!file) { console.error('用法：folo import <导出的文件>'); process.exit(1); }
+  if (!file) { console.error('Usage: folo import <exported file>'); process.exit(1); }
   const { ws, store, bundle } = await openStore();
   let data;
-  try { data = JSON.parse(fs.readFileSync(path.resolve(expand(file)), 'utf8')); } catch (e) { console.error(`读不了这个文件：${e.message}`); process.exit(1); }
+  try { data = JSON.parse(fs.readFileSync(path.resolve(expand(file)), 'utf8')); } catch (e) { console.error(`Cannot read this file: ${e.message}`); process.exit(1); }
   let r;
   try { r = bundle.importBundle(store, data, { fileBytes: 50_000_000 }); } catch (e) { console.error(e.message); process.exit(1); }
-  console.log(`已导入到 ${ws}：\n${r.imported.map(t => `  - ${t.title}${t.replaced ? '（原来的同名主题已放进 .trash/）' : ''}`).join('\n')}`);
-  if (r.skipped.length) console.log(`\n跳过了 ${r.skipped.length} 个文件：\n${r.skipped.slice(0, 20).map(x => `  - ${x.path}：${x.reason}`).join('\n')}`);
-  console.log('\n页面开着的话，刷新一下就能看到。');
+  console.log(`Imported into ${ws}:\n${r.imported.map(t => `  - ${t.title}${t.replaced ? ' (the existing topic with the same name was moved to .trash/)' : ''}`).join('\n')}`);
+  if (r.skipped.length) console.log(`\nSkipped ${r.skipped.length} file(s):\n${r.skipped.slice(0, 20).map(x => `  - ${x.path}: ${x.reason}`).join('\n')}`);
+  console.log('\nIf the page is open, refresh it to see them.');
 }
 
 if (cmd === 'init') init(dirArg);
@@ -274,6 +278,6 @@ else if (cmd === 'stop') await stop();
 else if (cmd === 'export') await exportData();
 else if (cmd === 'import') await importData();
 else {
-  console.log('用法：\n  folo install             安装全局的 /learn 技能（推荐）\n  folo init [目录]         把一个文件夹初始化成学习工作区\n  folo where               查看学习数据存放在哪里\n  folo setup <目录>        设置学习数据的存放位置\n  folo serve [目录]        只启动浏览器界面\n  folo demo [目录]         用模拟 Agent 体验完整流程（不需要 Claude）\n  folo open                打开学习页面\n  folo voice               查看语音输入是否可用，以及怎么启用\n  folo stop                停止后台运行的服务\n  folo export [文件]       把所有主题导出成一个文件\n  folo import <文件>       把导出的文件放回学习文件夹');
+  console.log('Usage:\n  folo install             install the global /learn skill (recommended)\n  folo init [folder]       turn a folder into a study folder\n  folo where               show where your study data is\n  folo setup <folder>      set where your study data is kept\n  folo serve [folder]      start only the browser page\n  folo demo [folder]       try the whole flow with a mock agent (no Claude needed)\n  folo open                open the study page\n  folo voice               check whether voice input is available and how to enable it\n  folo stop                stop the service running in the background\n  folo export [file]       export all topics into one file\n  folo import <file>       put an exported file back into the study folder');
   process.exit(cmd ? 1 : 0);
 }

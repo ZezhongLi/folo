@@ -22,7 +22,7 @@ npx github:ZezhongLi/folo install
 
 This installs the program to `~/.folo/app` and adds a global `/learn` skill. After that, type `/learn` in any Claude Code session.
 
-The first time, Claude asks where to keep your study data (default `~/Documents/随学`). To move it later: `node ~/.folo/app/bin/folo.js setup <new folder>`.
+The first time, Claude asks where to keep your study data (default `~/Documents/Folo`). To move it later: `node ~/.folo/app/bin/folo.js setup <new folder>`.
 
 - **Upgrade**: run the same `install` command again. Study data is not touched.
 - **Install somewhere else**: set the `FOLO_HOME` environment variable.

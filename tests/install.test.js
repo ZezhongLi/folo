@@ -114,7 +114,7 @@ test('global skill: install, first-run question data, setup, and tool calls over
   const o = JSON.parse(execFileSync(process.execPath, [installed, 'open'], { env: { ...process.env, ...env, FOLO_NO_OPEN: '1' }, cwd, encoding: 'utf8' }));
   assert.equal(o.url, ctx.url);
   assert.match(skill, /folo\.js" open/);
-  assert.match(skill, /可点击的 Markdown 链接/);
+  assert.match(skill, /clickable Markdown link/);
 
   // 停止后台服务
   assert.match(execFileSync(process.execPath, [installed, 'stop'], { env: { ...process.env, ...env }, cwd, encoding: 'utf8' }), /Stopped/);

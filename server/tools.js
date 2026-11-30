@@ -79,7 +79,7 @@ export const TOOLS = [
     description: 'Append a one-line note to a knowledge point (stored in notes/<kpId>.md and used for future question generation).',
     inputSchema: S({ kpId: str('knowledge point id'), kind: { type: 'string', enum: ['误区', '要点', '例子'] }, text: str('One line.') }, ['kpId', 'text']) },
   { name: 'save_lesson', fn: 'toolSaveLesson',
-    description: 'Save the lesson (tutorial) for ONE knowledge point, in answer to a lesson.generate event. Send the whole lesson each time. The server validates it and returns {ok:false, errors:[...]} without saving if anything is off — fix those and call again. See the "写讲义" section of the skill for the format and the diagram rules.',
+    description: 'Save the lesson (tutorial) for ONE knowledge point, in answer to a lesson.generate event. Send the whole lesson each time. The server validates it and returns {ok:false, errors:[...]} without saving if anything is off — fix those and call again. See the "Writing a lesson" section of the skill for the format and the diagram rules.',
     inputSchema: S({
       kpId: str('knowledge point id from the event'),
       title: str('Lesson title, usually the point title.'),

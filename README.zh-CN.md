@@ -293,7 +293,7 @@ topics/<主题>/
 | `server/tools.js` `mcp.js` `http.js` | 工具定义、MCP 协议、HTTP/SSE |
 | `server/voice.js` | 检测本地 Whisper，把录音转成文字 |
 | `server/background.js` | 后台 Claude：没有终端会话时启动无界面的 `claude -p` 处理队列 |
-| `server/demo-agent.js` `demo-bank.js` `demo-lesson.js` | 演示模式的模拟 Agent、题库和讲义 |
+| `server/demo-agent.js` `demo-bank.js` `demo-lesson.js` | 演示模式的模拟 Agent、题库和讲义（`demo-bank-en.js`、`demo-lesson-en.js` 是英文界面用的内容） |
 | `web/` | 浏览器界面（原生 JS，无构建）；`i18n.js` 是英文界面的字典 |
 | `bin/folo.js` | 命令行：`install`、`init`、`setup`、`where`、`open`、`voice`、`demo`、`serve`、`stop` |
 | `templates/` | `init` 时写入工作区的 `/learn` 技能和说明 |

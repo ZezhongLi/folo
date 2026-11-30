@@ -44,7 +44,7 @@ Here Claude calls Folo's tools directly over MCP, and the study data lives in th
 npx github:ZezhongLi/folo demo
 ```
 
-This starts the page with a built-in mock agent and 12 Python questions. Open the address printed in the terminal (default http://127.0.0.1:4317).
+This starts the page with a built-in mock agent and 12 Python questions. The demo content is in English or Chinese, following the page language. Open the address printed in the terminal (default http://127.0.0.1:4317).
 
 ### Run from source
 

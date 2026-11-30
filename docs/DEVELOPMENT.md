@@ -45,7 +45,7 @@ topics/<topic>/
 | `server/tools.js` `mcp.js` `http.js` | Tool definitions, MCP protocol, HTTP and SSE |
 | `server/voice.js` | Finds a local Whisper and transcribes recordings |
 | `server/background.js` | Background Claude |
-| `server/demo-*.js` | Mock agent, question bank and lesson for demo mode |
+| `server/demo-*.js` | Mock agent, question bank and lesson for demo mode (`*-en.js` is the English content) |
 | `web/` | The page (plain JavaScript, no build step); `i18n.js` is the English dictionary |
 | `bin/folo.js` | Command line: `install`, `init`, `setup`, `where`, `open`, `voice`, `demo`, `serve`, `stop`, `export`, `import` |
 | `templates/` | The `/learn` skill and instructions written into a study folder |

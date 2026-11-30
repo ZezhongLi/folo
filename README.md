@@ -1,4 +1,4 @@
-# Folo (随学)
+# Folo
 
 English · [中文](README.zh-CN.md)
 

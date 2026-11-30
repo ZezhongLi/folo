@@ -316,4 +316,4 @@ npm test
 
 [MIT](LICENSE)
 
-随学是独立项目，和 Anthropic 没有隶属关系。
+随学是独立项目，和 Anthropic 没有隶属关系，和同名的 RSS 阅读器 [RSSNext/Folo](https://github.com/RSSNext/Folo) 也没有关系。

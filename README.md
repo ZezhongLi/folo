@@ -12,6 +12,8 @@ English · [中文](README.zh-CN.md)
 - No `npm install`: zero dependencies, Node 20 or later.
 - The page is in Chinese or English, and each topic can have its own question and explanation language.
 
+> Looking for the RSS reader called Folo? That is [RSSNext/Folo](https://github.com/RSSNext/Folo), a different project.
+
 ## Install
 
 You need Node.js 20 or later and Claude Code (the command line or the Code tab of the desktop app).
@@ -134,7 +136,7 @@ The layout of the study folder, the code layout and how to run the tests are in 
 
 Found a bug or have an idea? Please [open an issue](https://github.com/ZezhongLi/folo/issues). This project does not accept pull requests at the moment; see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately as described in [SECURITY.md](SECURITY.md).
 
-Folo is an independent project. It is not affiliated with Anthropic.
+Folo is an independent project. It is not affiliated with Anthropic, and it is unrelated to [RSSNext/Folo](https://github.com/RSSNext/Folo), the RSS reader that shares the name.
 
 ## License
 

@@ -38,7 +38,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;p
 .status{margin-top:10px;padding:8px 12px;border-radius:9px;background:var(--surface-2);font-size:13.5px;min-height:38px}
 svg{max-width:100%;height:auto;color:var(--text-2)}
 svg text{font-family:inherit;font-size:14px;fill:var(--text)}svg .ts{font-size:12px;fill:var(--text-2)}svg .th{font-weight:650}
-svg .box{fill:var(--surface-2);stroke:var(--border-2)}svg .arr{stroke:var(--text-2);stroke-width:1.5;fill:none}svg .leader{stroke:var(--text-3);stroke-dasharray:3 3;fill:none}svg .dim{opacity:.45}
+svg .box:is(rect,circle,ellipse,polygon),svg .box>:is(rect,circle,ellipse,polygon){fill:var(--surface-2);stroke:var(--border-2)}svg .arr{stroke:var(--text-2);stroke-width:1.5;fill:none}svg .leader{stroke:var(--text-3);stroke-dasharray:3 3;fill:none}svg .dim{opacity:.45}
 svg .c-accent:is(rect,circle,ellipse,polygon),svg .c-accent>:is(rect,circle,ellipse,polygon){fill:var(--accent-soft);stroke:var(--accent)}
 svg .c-ok:is(rect,circle,ellipse,polygon),svg .c-ok>:is(rect,circle,ellipse,polygon){fill:var(--ok-soft);stroke:var(--ok)}
 svg .c-warn:is(rect,circle,ellipse,polygon),svg .c-warn>:is(rect,circle,ellipse,polygon){fill:var(--warn-soft);stroke:var(--warn)}

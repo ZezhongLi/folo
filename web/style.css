@@ -513,7 +513,7 @@ svg.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .lsvg .t{font-size:14px;fill:var(--text)}
 .lsvg .ts{font-size:12px;fill:var(--text-2)}
 .lsvg .th{font-size:14px;font-weight:650;fill:var(--text)}
-.lsvg .box{fill:var(--surface-2);stroke:var(--border-2);stroke-width:1}
+.lsvg .box:is(rect,circle,ellipse,polygon),.lsvg .box>:is(rect,circle,ellipse,polygon){fill:var(--surface-2);stroke:var(--border-2);stroke-width:1}
 .lsvg .arr{stroke:var(--text-2);stroke-width:1.5;fill:none}
 .lsvg .leader{stroke:var(--text-3);stroke-width:1;stroke-dasharray:3 3;fill:none}
 .lsvg .dim{opacity:.45}

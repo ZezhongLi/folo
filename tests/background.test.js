@@ -22,7 +22,7 @@ async function boot(t, n, env = {}) {
   fs.writeFileSync(logFile, '');
   const child = spawn(process.execPath, [SERVER, '--workspace', ws, '--port', String(port), '--http-only'], {
     stdio: ['ignore', 'ignore', 'pipe'],
-    env: { ...process.env, HOME: ws, FOLO_CLAUDE_CMD: STUB, FOLO_STUB_LOG: logFile, FOLO_STUB_MODE_FILE: modeFile, FOLO_BG_GRACE_MS: '100', FOLO_BG_IDLE_SEC: '1', FOLO_BG_BACKOFF_MS: '700', FOLO_BG_KILL_AFTER_MS: '500',
+    env: { ...process.env, HOME: ws, FOLO_VIDEO: 'off', FOLO_CLAUDE_CMD: STUB, FOLO_STUB_LOG: logFile, FOLO_STUB_MODE_FILE: modeFile, FOLO_BG_GRACE_MS: '100', FOLO_BG_IDLE_SEC: '1', FOLO_BG_BACKOFF_MS: '700', FOLO_BG_KILL_AFTER_MS: '500',
       ANTHROPIC_API_KEY: 'sk-should-never-reach-the-child', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDECODE: '1', CLAUDE_CODE_OAUTH_TOKEN: 'subscription-token', ...env },
   });
   t.after(() => { child.kill(); fs.rmSync(ws, { recursive: true, force: true }); });

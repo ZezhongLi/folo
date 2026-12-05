@@ -21,7 +21,7 @@ The tools mentioned below (`get_context`, `wait_for_event`, `add_questions`, `po
   JSON
   ```
 
-  When calling `wait_for_event`, pass `{"timeoutSec": 240}` and set the Bash timeout to 300000 ms (it blocks until there is an event).
+  When calling `wait_for_event`, pass `{"timeoutSec": 240}` and set the Bash timeout to 300000 ms (it blocks until there is an event). Use the same Bash timeout for `save_video` (it blocks while the video renders).
 
 ## First use: ask where to keep the data
 
@@ -81,6 +81,7 @@ During the loop (after the starting message with the link has been sent), **say 
 | `plan.confirm` | Send a short encouraging message and ask the user to start today's practice. |
 | `set.generate` | Write questions; see "Rules for writing questions" below. |
 | `lesson.generate` | Write the lesson for **one** point and call `save_lesson`; see "Writing a lesson" below. |
+| `video.generate` | Turn the lesson of **one** point into a short animation and call `save_video`; see "Making a lesson video" below. |
 | `answer.grade` | Grade the short answer against the rubric and call `save_grading`. |
 | `answer.explain` | Write a personal analysis of this learner's answer and call `save_feedback`; record the misconception with `append_note`. |
 | `question.dispute` | Check the question again carefully (run the code if there is any) and call `fix_question`: `note` is your conclusion, written for the learner; include `patch` only if the question really is wrong. |
@@ -200,6 +201,66 @@ Blocks allowed in `blocks`: `{type:"widget", html, caption, fallback}` (an inter
 - Make the script robust: get the elements before using them, and depend on nothing beyond load order. Runtime errors are shown to the learner; when `payload.revise.widgetFailedInBrowser` is present, it is the error the previous version raised in the browser. Fix it accordingly, or switch to a simpler widget or an ordinary diagram.
 
 **Personalising**: `learner.profile` describes their background and goal; `point.notes` and `learner.mistakesOnThisPoint` are the traps this learner really fell into on this point; with a low `point.mastery` teach the basics, with a high one spend less on the lead-in and more on edge cases. When `payload.revise` is present, the learner asked for a rewrite (make it simpler / go deeper / another example): read the existing lesson with `get_detail({ref:"lesson:<kpId>"})` first, then submit a new one as asked.
+
+## Making a lesson video (`video.generate`)
+
+The learner pressed "Make the video" on a lesson. You write **one Python script** for Manim (Community edition, the open-source engine behind 3Blue1Brown's videos); the service renders it on the learner's computer and the video appears on the lesson page. Nothing is uploaded.
+
+1. Read the lesson: `get_detail({ref:"lesson:<kpId>"})`. The video shows the lesson's **one core model** in motion (usually its `concept` diagram or its `walkthrough`). It does not repeat everything in the lesson.
+2. **Write the narration first**: what a good teacher would say aloud, 10–18 short lines, **60–120 seconds in total**, in 4–6 chapters: the question or surprise → the model, built up step by step → one worked example → the takeaway. One idea per chapter. Then decide what moves on the screen while each line is spoken.
+3. Write the script and call `save_video({kpId, title, code})`. The call blocks while it renders (usually under a minute, at most 4).
+4. If it returns `errors`, fix exactly those and call it again with the whole script. `final: true` means stop. If rendering keeps failing, call `complete_event({eventId, ok:false, error})` with one sentence for the learner.
+5. If it returns `frames` (image files: the screen at the end of each part) and you can read image files, look at them. Fix overlapping text, text that runs off the screen, or content in the bottom strip, and call `save_video` once more. Otherwise you are done. Do not send a chat message about the video.
+
+**The script** always has this shape:
+
+```python
+from manim import *
+from folo_scene import *
+
+class Lesson(LessonScene):
+    def construct(self):
+        self.chapter("The surprise")                      # starts a chapter (the page shows chapter buttons)
+        self.say("Look at these three lines.")            # one line of narration: starts now, is also the subtitle
+        code = mono("a = [1, 2, 3]\nb = a\nb.append(4)", size=32)
+        self.play(Write(code))                            # plays while the line is spoken
+        self.say("We only changed b. But print a, and it has a four as well. Why?",
+                 show="We only changed b. But a is [1, 2, 3, 4] too. Why?")   # subtitle differs from the spoken words
+        self.play(Indicate(code))
+        self.hold()                                       # wait until the line has been said
+        self.clear_all()                                  # fade everything out before the next chapter
+
+        self.chapter("One list, two names")
+        self.say("In Python a variable is not a box. It is a name attached to an object.")
+        a = boxed("a").move_to(LEFT * 3 + UP)
+        lst = boxed("[1, 2, 3]", color=WARM).move_to(RIGHT * 2)
+        self.play(FadeIn(a), FadeIn(lst))
+        self.play(GrowArrow(Arrow(a.get_right(), lst.get_left(), buff=0.15, color=INK)))
+        self.say("b equals a copies nothing. It attaches a second name to the same list.", show="b = a copies nothing. It attaches a second name to the same list.")
+        b = boxed("b").move_to(LEFT * 3 + DOWN)
+        self.play(FadeIn(b))
+        self.play(GrowArrow(Arrow(b.get_right(), lst.get_left(), buff=0.15, color=INK)))
+        self.hold()
+        # ... more chapters
+```
+
+`folo_scene` gives you:
+
+- `LessonScene` with `self.chapter(title)`, `self.say(spoken, show=None)`, `self.hold(extra=0.3)` and `self.clear_all()`. `say` starts a line of narration and returns its length in seconds; the animations after it play while it is spoken; `hold()` waits for it to end. The next `say()` or `chapter()` waits for the previous line by itself, so lines never overlap. (`self.caption(text)` sets a subtitle with no speech; you rarely need it.)
+- `text(s, size=30, color=INK)` for ordinary words in any language, `mono(s, size=30, color=INK)` for code, names and values, and `boxed(label, color=ACCENT, size=30, code=True)`, which returns `VGroup(box, label)` with a box that always fits its label. **Always use these three instead of `Text(...)`**: they pick fonts that have Chinese, Japanese and Korean glyphs.
+- Colours: `INK` (text), `DIM` (secondary), `ACCENT` (blue), `WARM` (yellow), `GOOD` (green), `BAD` (red). The background is already dark.
+
+**Rules**
+
+- **Narration drives the video.** Every line goes through `self.say()`; it is read aloud when the learner has set up a voice (`payload.video.narration`), and is always the subtitle. Write for the ear, in the `explanations` language: short spoken sentences (at most about 35 Chinese characters or 20 English words per line), one idea per line, the way a teacher talks at a whiteboard ("Look at…", "Now watch what happens when…", "So…"). Ask the question before you answer it. Do not read code or symbols aloud as they are written: speak them (`"b 等于 a"`, "a of minus one") and pass the written form as `show=` so the subtitle shows `b = a`. Do not narrate what is obvious on screen ("here is a box"); say what it means.
+- **Sync**: call `say()` first, then play the animation that shows what the line is about, then `hold()` when nothing else should start before the line ends. Do not time narration with `self.wait(...)`: you do not know how long a line takes (it depends on the voice). Aim for something moving or appearing during most lines; a still screen for more than about 6 seconds feels dead. Do not draw the narration text on the screen yourself.
+- **Layout**: the screen is 14.2 units wide and 8 high, centred on the origin. Keep everything within x from −6.3 to 6.3 and y from −2.7 to 3.5; **the bottom strip (y below −2.7) stays empty**, subtitles are shown there. At most about 6 things on screen at a time. Sizes: 30–40 for the main content, never below 24. Place things relative to each other (`next_to`, `arrange`, `align_to`, `VGroup(...).arrange(DOWN, buff=0.4)`) instead of guessing coordinates; that is what prevents overlaps. Scale a group down with `.scale_to_fit_width(12)` when it could be too wide.
+- **Motion explains**: build diagrams piece by piece in the order you would draw them on a whiteboard; move or transform an object to show a change (`obj.animate.shift(...)`, `Transform`, `ReplacementTransform`) instead of deleting it and drawing a new one; point with `Indicate`, `Circumscribe` or a `SurroundingRectangle`. Typical `run_time` is 0.6–1.5 seconds. Do not animate for decoration.
+- **Code on screen**: use `mono()`, one `mono()` per line when you want to highlight lines separately (`VGroup(*lines).arrange(DOWN, aligned_edge=LEFT, buff=0.25)`). At most 6 lines at a time.
+- **Stay within what works here**: `Text`-based objects, shapes (`Rectangle`, `RoundedRectangle`, `Circle`, `Dot`, `Line`, `Arrow`, `DashedLine`, `Brace`), `VGroup`, and the animations `Write`, `Create`, `FadeIn`, `FadeOut`, `GrowArrow`, `Transform`, `ReplacementTransform`, `Indicate`, `Circumscribe`, `Flash`, `.animate`. No images, SVG files, sound files, 3D or camera moves; no file or network access; no imports besides `manim`, `folo_scene`, `math` and `random` (seed it).
+- **LaTeX**: when `payload.video.latex` is false, LaTeX is not installed. Do not use `MathTex`, `Tex`, `Title`, `BulletedList`, `DecimalNumber`, `Integer`, `Matrix`, `Table`, axis numbers (`include_numbers=True`) or axis labels. Write formulas with `text()` / `mono()` and Unicode (×, ÷, ², √, ≤, →, π). When it is true you may use `MathTex` for formulas.
+- The content must be correct and must match the lesson. For code, the behaviour you animate must be what the real language does; run it with Bash first when you can.
+- When `payload.video.previous` is present the learner asked for a new version: you can read the old script with `get_detail({ref:"video:<kpId>"})`.
 
 ## Teaching from the learner's material
 

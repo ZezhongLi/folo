@@ -1,0 +1,288 @@
+// 视频讲解：场景代码的检查、字幕、沙盒规则；请求 → Claude 交代码 → 渲染 → 页面状态；取消、失败、重试次数；视频接口。
+// 这里的渲染器是假的（不需要装 Manim）；最后一个测试在装了 Manim 的机器上真的渲染一次。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { App, BROWSER_ACTIONS } from '../server/core.js';
+import { callLocal, toolsFor } from '../server/tools.js';
+import { exportBundle } from '../server/bundle.js';
+import { createHttpServer } from '../server/http.js';
+import { checkScript, detectNarration, toVtt, sandboxProfile, tidyError, detectVideo, renderVideo, VIDEO_LIMITS } from '../server/video.js';
+
+const tmp = t => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folo-video-test-'))); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
+const act = (app, name, args = {}) => BROWSER_ACTIONS[name](app, args);
+const tool = (app, name, args = {}, agentId = 'terminal') => callLocal(app, name, args, { agentId });
+const KP = 'lists.copy';
+const GOOD = `from manim import *
+from folo_scene import *
+
+class Lesson(LessonScene):
+    def construct(self):
+        self.chapter("Surprise")
+        self.say("Change b, and a changes too?")
+        self.play(Write(mono("b = a")))
+        self.wait(2)
+        self.chapter("One list")
+        self.say("Assignment attaches a second name.")
+        self.say("b equals a copies nothing.", show="b = a copies nothing.")
+        self.wait(2)
+`;
+const META = { duration: 64, chapters: [{ title: 'Surprise', start: 0 }, { title: 'One list', start: 30.5 }], captions: [{ start: 0, end: 30.5, text: 'Change b, and a changes too?' }, { start: 30.5, end: 64, text: 'Assignment attaches a <second> name.' }] };
+
+/** 假渲染器：记下收到的调用，按 next 里排好的结果依次返回；成功时真的写一个小文件当成片。 */
+function fakeVideo(over = {}) {
+  const v = {
+    info: { available: true, tex: false, sandbox: true, ...over },
+    calls: [], next: [], gate: null,
+    detect() { return v.info; },
+    check: checkScript, toVtt, limits: VIDEO_LIMITS,
+    async render({ code, dir, name, signal, onChapter }) {
+      v.calls.push({ code, name });
+      onChapter?.(1);
+      if (v.gate) await new Promise(resolve => { v.release = resolve; signal?.addEventListener('abort', resolve, { once: true }); });
+      if (signal?.aborted) return { ok: false, cancelled: true, error: 'cancelled' };
+      const r = v.next.shift() || { ok: true };
+      if (!r.ok) return r;
+      fs.mkdirSync(path.join(dir, `${name}.frames`), { recursive: true });
+      fs.writeFileSync(path.join(dir, `${name}.mp4`), 'x'.repeat(1000));
+      fs.writeFileSync(path.join(dir, `${name}.py`), code);
+      const frame = path.join(dir, `${name}.frames`, 'frame-01-chapter-1.png');
+      fs.writeFileSync(frame, 'png');
+      return { ok: true, meta: META, bytes: 1000, frames: r.noFrames ? [] : [frame] };
+    },
+  };
+  return v;
+}
+function mkApp(t, video = fakeVideo(), opts = {}) {
+  const app = new App(tmp(t), { video, ...opts });
+  t.after(() => clearInterval(app._ticker));
+  act(app, 'createTopic', { title: 'Python', pace: 'self' });
+  for (const e of app.events) app.finishEvent(e, true);
+  app.toolSaveSyllabus({ chapters: [{ id: 'lists', title: 'Lists', points: [{ id: KP, title: 'Shallow and deep copies' }, { id: 'lists.slicing', title: 'Slicing' }] }] });
+  app.store.writeLesson(app.topicId(), KP, { kpId: KP, title: 'Shallow and deep copies', minutes: 3, version: 2, sections: [{ kind: 'oneliner', text: 'A variable is a name.' }] });
+  return { app, video };
+}
+const vstate = app => app.state('', KP).videos[KP];
+
+test('script check: the shape, the banned calls and LaTeX when it is not installed', () => {
+  assert.deepEqual(checkScript(GOOD), []);
+  assert.match(checkScript('').join('\n'), /required/);
+  const bad = checkScript('from manim import *\nimport subprocess\nclass X(Scene):\n  def construct(self):\n    open("/etc/passwd")\n    self.add(MathTex("x^2"))\n').join('\n');
+  for (const re of [/from folo_scene import \*/, /class Lesson\(LessonScene\)/, /self\.chapter/, /self\.say/, /do not import subprocess/, /do not call open\(\)/, /LaTeX is not installed.*MathTex/]) assert.match(bad, re);
+  assert.deepEqual(checkScript(GOOD.replace('mono("b = a")', 'MathTex("x^2")'), { tex: true }), []);
+  assert.match(checkScript(GOOD + 'class Other(Scene):\n    pass\n').join('\n'), /only one scene class/);
+  assert.match(checkScript(GOOD + '#'.repeat(VIDEO_LIMITS.code)).join('\n'), /too long/);
+  assert.match(checkScript(GOOD.replace('self.wait(2)', 'os.system("ls")')).join('\n'), /os\.system/);
+});
+
+test('captions become WebVTT without markup; errors are trimmed to the part about the script', () => {
+  const vtt = toVtt(META.captions);
+  assert.match(vtt, /^WEBVTT\n\n00:00:00\.000 --> 00:00:30\.450\nChange b, and a changes too\?\n\n00:00:30\.500 --> 00:01:03\.950\nAssignment attaches a  second  name\.\n$/);
+  assert.equal(toVtt([{ start: 3, end: 2, text: 'backwards' }, { start: 0, end: 1, text: '' }]), 'WEBVTT\n\n\n');
+  const err = tidyError('\x1b[31m╭── Traceback ──╮\x1b[0m\n│ /site-packages/manim/scene.py:320 in render │\n│   320 return self.render() │\n│ /tmp/w/scene.py:13 in construct │\n│   13 a = boxd("a") │\nNameError: name \'boxd\' is not defined\n', '/tmp/w');
+  assert.match(err, /^\s*scene\.py:13 in construct/);
+  assert.match(err, /NameError: name 'boxd' is not defined$/);
+  assert.doesNotMatch(err, /site-packages|╭|\x1b/);
+});
+
+test('sandbox rules: no network, writes only in the work folder, the home folder is closed when the Python location is known', () => {
+  const open = sandboxProfile({ roots: null }), tight = sandboxProfile({ roots: { venv: '/v', base: '/b' } });
+  for (const p of [open, tight]) { assert.match(p, /\(deny network\*\)/); assert.match(p, /\(deny file-write\*\)\n\(allow file-write\* \(subpath \(param "WORK"\)\)/); }
+  assert.doesNotMatch(open, /deny file-read/);
+  assert.match(tight, /\(deny file-read\* \(subpath \(param "HOME"\)\)\)\n\(allow file-read\* \(subpath \(param "WORK"\)\) \(subpath \(param "VENV"\)\) \(subpath \(param "BASE"\)\)/);
+  assert.equal(detectVideo({ PATH: '', FOLO_VIDEO: 'off' }, { fresh: true }).available, false);
+  detectVideo(process.env, { fresh: true });
+});
+
+test('request → script → render → check the frames → ready; the page sees every step', async t => {
+  const { app, video } = mkApp(t);
+  assert.deepEqual(app.state('', KP).video, { available: true, tex: false, sandbox: true, voice: null });
+  assert.deepEqual(app.state('', KP).videos, {});
+  assert.throws(() => act(app, 'requestVideo', { kpId: 'lists.slicing' }), /先让 Claude 写好这份讲义/);
+  assert.throws(() => act(app, 'requestVideo', { kpId: 'nope' }), /知识点不存在/);
+
+  act(app, 'requestVideo', { kpId: KP });
+  act(app, 'requestVideo', { kpId: KP });   // 再点一次不会排第二个
+  assert.equal(app.events.filter(e => e.type === 'video.generate').length, 1);
+  assert.deepEqual(vstate(app), { status: 'generating', stage: 'script', chapter: 0, total: 0, attempts: 0 });
+  const ev = await tool(app, 'wait_for_event', { timeoutSec: 1 });
+  assert.equal(ev.type, 'video.generate');
+  assert.equal(ev.payload.kpId, KP);
+  assert.deepEqual(ev.payload.video, { latex: false, seconds: '60-120', chapters: '4-6', narration: 'subtitles only' });
+  assert.match(ev.payload.instructions, /save_video\(\{kpId:"lists\.copy"/);
+  assert.match(ev.payload.instructions, /LaTeX is NOT installed/);
+  assert.equal(app.state('', KP).agent.task, '正在做视频');
+
+  // 代码不合格：不渲染，不算次数
+  let r = await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: 'print(1)' });
+  assert.equal(r.ok, false);
+  assert.ok(r.errors.length >= 3);
+  assert.equal(video.calls.length, 0);
+  assert.equal(vstate(app).attempts, 0);
+
+  // 渲染出错：退回给 Claude，页面显示第几次
+  video.next.push({ ok: false, error: 'Manim failed (exit code 1). The end of its output:\nscene.py:8\nNameError: name \'boxd\' is not defined' });
+  r = await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD });
+  assert.deepEqual([r.ok, r.rendersLeft], [false, 3]);
+  assert.match(r.errors[0], /NameError/);
+  assert.deepEqual(vstate(app), { status: 'generating', stage: 'script', chapter: 0, total: 2, attempts: 1 });
+
+  // 渲染成功：成片存好，终端会话先看画面（"检查画面"），回到 wait_for_event 才算完成
+  video.gate = true;
+  const pending = tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD });
+  await new Promise(s => setTimeout(s, 20));
+  assert.deepEqual(vstate(app), { status: 'generating', stage: 'render', chapter: 1, total: 2, attempts: 2 });
+  assert.match((await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD })).errors[0], /Another video is being rendered/);
+  video.gate = false; video.release();
+  r = await pending;
+  assert.equal(r.ok, true);
+  assert.deepEqual([r.version, r.seconds, r.chapters], [1, 64, ['Surprise @0s', 'One list @31s']]);
+  assert.equal(r.frames.length, 1);
+  assert.ok(fs.existsSync(r.frames[0]));
+  assert.equal(vstate(app).stage, 'check');
+  assert.equal(vstate(app).has, true);
+
+  await tool(app, 'wait_for_event', { timeoutSec: 0.05 });
+  assert.deepEqual(vstate(app), { status: 'ready', has: true, version: 1, title: 'Copies', duration: 64, chapters: META.chapters, lessonVersion: 2, voice: null });
+  assert.deepEqual(fs.readdirSync(app.store.videoDir(app.topicId())).sort(), ['_state.json', 'lists.copy.frames', 'lists.copy.json', 'lists.copy.mp4', 'lists.copy.py']);
+  assert.equal((await tool(app, 'get_detail', { ref: `video:${KP}` })).code, GOOD);
+  assert.equal((await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD })).final, true);   // 没有请求时不能再交
+
+  // 重新生成：版本加一；后台进程看不了画面，交了就完成
+  act(app, 'requestVideo', { kpId: KP });
+  assert.equal(vstate(app).status, 'generating');
+  const ev2 = await tool(app, 'wait_for_event', { timeoutSec: 1 });
+  assert.deepEqual(ev2.payload.video.previous, { version: 1, ref: `video:${KP}` });
+  r = await tool(app, 'save_video', { kpId: KP, title: 'Copies again', code: GOOD }, 'bg-1');
+  assert.deepEqual([r.ok, r.version, r.frames], [true, 2, undefined]);
+  assert.deepEqual([vstate(app).status, vstate(app).version, vstate(app).title], ['ready', 2, 'Copies again']);
+});
+
+test('cancel stops the render and the request; a failed request says why and can be dismissed; renders are limited', async t => {
+  const { app, video } = mkApp(t);
+  act(app, 'requestVideo', { kpId: KP });
+  await tool(app, 'wait_for_event', { timeoutSec: 1 });
+  video.gate = true;
+  const pending = tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD });
+  await new Promise(s => setTimeout(s, 20));
+  act(app, 'cancelVideo', { kpId: KP });
+  const r = await pending;
+  assert.deepEqual([r.ok, r.final], [false, true]);
+  assert.equal(vstate(app), undefined);
+  assert.equal(app.events.find(e => e.type === 'video.generate').status, 'failed');
+  assert.equal(fs.existsSync(app.store.videoFile(app.topicId(), KP, 'mp4')), false);
+  video.gate = false;
+
+  // 每次都渲染失败：用完次数后放弃，页面上有原因
+  act(app, 'requestVideo', { kpId: KP });
+  await tool(app, 'wait_for_event', { timeoutSec: 1 });
+  for (let i = 1; i <= VIDEO_LIMITS.attempts; i++) {
+    video.next.push({ ok: false, error: 'Manim failed\nValueError: bad' });
+    assert.equal((await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD })).rendersLeft, VIDEO_LIMITS.attempts - i);
+  }
+  const last = await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD });
+  assert.equal(last.final, true);
+  assert.equal(video.calls.length, 1 + VIDEO_LIMITS.attempts);
+  assert.equal(vstate(app).status, 'failed');
+  assert.match(vstate(app).error, /渲染了 4 次都没有成功：ValueError: bad/);
+  act(app, 'dismissVideoError', { kpId: KP });
+  assert.equal(vstate(app), undefined);
+
+  // Claude 没交就结束了这个请求：算失败
+  act(app, 'requestVideo', { kpId: KP });
+  const ev = await tool(app, 'wait_for_event', { timeoutSec: 1 });
+  await tool(app, 'complete_event', { eventId: ev.eventId, ok: false, error: 'Could not make it.' });
+  assert.deepEqual(vstate(app), { status: 'failed', error: 'Could not make it.' });
+});
+
+test('without a sandbox only a terminal session may render; without Manim nothing is offered; demo mode has no video', async t => {
+  const { app, video } = mkApp(t, fakeVideo({ sandbox: false }));
+  assert.equal(toolsFor(app).some(x => x.name === 'save_video'), true);
+  assert.equal(toolsFor(app, { background: true }).some(x => x.name === 'save_video'), false);
+  act(app, 'requestVideo', { kpId: KP });
+  await tool(app, 'wait_for_event', { timeoutSec: 1 }, 'bg-1');
+  const r = await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD }, 'bg-1');
+  assert.equal(r.final, true);
+  assert.equal(video.calls.length, 0);
+  assert.match(vstate(app).error, /没有沙盒/);
+  act(app, 'dismissVideoError', { kpId: KP });
+  act(app, 'requestVideo', { kpId: KP });
+  assert.equal((await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD }, 'terminal')).ok, true);
+
+  const none = mkApp(t, fakeVideo({ available: false })).app;
+  assert.equal(none.state('', KP).video.available, false);
+  assert.throws(() => act(none, 'requestVideo', { kpId: KP }), /本机没有装 Manim/);
+  assert.equal(toolsFor(none, { background: true }).some(x => x.name === 'save_video'), false);
+
+  const demo = new App(tmp(t), { demo: true, video: fakeVideo() });
+  t.after(() => clearInterval(demo._ticker));
+  assert.equal(demo.state('', '').video, null);
+});
+
+test('videos are served with ranges, stay out of exports, survive a progress reset and go with a restart', async t => {
+  const { app } = mkApp(t);
+  act(app, 'requestVideo', { kpId: KP });
+  await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD }, 'bg-1');
+  const server = createHttpServer(app);
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}/api/video?kp=${encodeURIComponent(KP)}`;
+  const whole = await fetch(base);
+  assert.deepEqual([whole.status, whole.headers.get('content-type'), whole.headers.get('accept-ranges'), (await whole.text()).length], [200, 'video/mp4', 'bytes', 1000]);
+  const part = await fetch(base, { headers: { range: 'bytes=100-199' } });
+  assert.deepEqual([part.status, part.headers.get('content-range'), (await part.text()).length], [206, 'bytes 100-199/1000', 100]);
+  const tail = await fetch(base, { headers: { range: 'bytes=-50' } });
+  assert.deepEqual([tail.status, tail.headers.get('content-range')], [206, 'bytes 950-999/1000']);
+  await tail.arrayBuffer();
+  assert.equal((await fetch(base, { headers: { range: 'bytes=5000-' } })).status, 416);
+  const vtt = await fetch(base + '&f=vtt');
+  assert.equal(vtt.headers.get('content-type'), 'text/vtt; charset=utf-8');
+  assert.match(await vtt.text(), /^WEBVTT\n\n00:00:00\.000 --> /);
+  assert.equal(await (await fetch(base + '&f=py')).text(), GOOD);
+  for (const kp of ['lists.slicing', '..', '../../folo', '']) assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/api/video?kp=${encodeURIComponent(kp)}`)).status, 404);
+
+  assert.equal(Object.keys(exportBundle(app.store).files).some(f => f.includes('/videos/')), false);
+  const tid = app.topicId();
+  const trash1 = act(app, 'resetTopic', { mode: 'progress' }).trash;
+  assert.equal(fs.existsSync(app.store.videoFile(tid, KP, 'mp4')), true);
+  assert.equal(fs.existsSync(app.store.p(trash1, 'videos')), false);
+  const trash2 = act(app, 'resetTopic', { mode: 'all' }).trash;
+  assert.equal(fs.existsSync(app.store.videoDir(tid)), false);
+  assert.equal(fs.existsSync(app.store.p(trash2, 'videos', 'lists.copy.mp4')), true);
+});
+
+test('a real render with Manim, when it is installed: chapters, captions, frames and a playable file', { skip: !detectVideo(process.env, { fresh: true }).available && 'Manim is not installed' }, async t => {
+  const dir = tmp(t);
+  const code = GOOD.replace(/self\.wait\(2\)/g, 'self.wait(11)');
+  const seen = [];
+  const env = { ...process.env, FOLO_VIDEO_VOICE: 'off' };
+  const r = await renderVideo({ code, dir, name: 'kp', env, onChapter: n => seen.push(n) });
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(seen, [1, 2]);
+  assert.deepEqual(r.meta.chapters.map(c => c.title), ['Surprise', 'One list']);
+  assert.deepEqual(r.meta.captions.map(c => c.text), ['Change b, and a changes too?', 'Assignment attaches a second name.', 'b = a copies nothing.']);
+  assert.equal(r.voice, null);
+  assert.ok(r.meta.duration > 20 && r.meta.duration < 30);
+  assert.equal(fs.readFileSync(path.join(dir, 'kp.mp4')).subarray(4, 8).toString('ascii'), 'ftyp');
+  assert.ok(r.frames.length >= 1);
+  const bad = await renderVideo({ code: code.replace('mono("b = a")', 'nope("b = a")'), dir, name: 'bad', env });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /NameError: name 'nope' is not defined/);
+  assert.equal(fs.existsSync(path.join(dir, 'bad.mp4')), false);
+});
+
+test('narration: the voice setting is read strictly, and a spoken video is as long as its lines', { skip: (process.platform !== 'darwin' || !detectVideo(process.env, { fresh: true }).available) && 'needs macOS and Manim' }, async t => {
+  assert.equal(detectNarration({ FOLO_VIDEO_VOICE: '' }).engine, 'off');
+  assert.equal(detectNarration({ FOLO_VIDEO_VOICE: 'edge:zh-CN-X; rm -rf /' }).engine, 'off');
+  assert.deepEqual(detectNarration({ FOLO_VIDEO_VOICE: 'system' }), { engine: 'system', bin: '/usr/bin/say', voice: '', online: false });
+  const dir = tmp(t), stages = [], seen = [];
+  const code = GOOD.replace(/self\.wait\(2\)/g, 'self.wait(9)');
+  const r = await renderVideo({ code, dir, name: 'kp', env: { ...process.env, FOLO_VIDEO_VOICE: 'system' }, onStage: s => stages.push(s), onChapter: n => seen.push(n) });
+  assert.equal(r.ok, true, r.error);
+  assert.deepEqual(stages, ['voice', 'render']);
+  assert.deepEqual(seen, [1, 2]);   // 预演那一遍不报章节进度
+  assert.deepEqual(r.voice, { engine: 'system', name: 'default', online: false });
+  assert.ok(fs.readFileSync(path.join(dir, 'kp.mp4')).includes(Buffer.from('mp4a')), 'the film has an audio track');
+});

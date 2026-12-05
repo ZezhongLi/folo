@@ -25,6 +25,7 @@ topics/<topic>/
   notes/<point>.md             misconceptions and key points Claude noted
   sources/                     registered material; sources/files/ holds uploads
   lessons/<point>.json         lessons
+  videos/<point>.mp4 .json .py video explainers: the film, its chapters and captions, the Manim script
   chat/assistant.jsonl         conversation with the assistant
   sets/<date-n>/               questions, answers and per-question threads
 .folo/                    runtime files (event queue, background log, source index)
@@ -44,6 +45,7 @@ topics/<topic>/
 | `server/sources.js` | Your own material: walking folders, reading PDFs, indexing, search, quote checking |
 | `server/tools.js` `mcp.js` `http.js` | Tool definitions, MCP protocol, HTTP and SSE |
 | `server/voice.js` | Finds a local Whisper and transcribes recordings |
+| `server/video.js` `folo_scene.py` | Video explainers: finds Manim, checks the script Claude writes and renders it in a sandbox; the Python helper every script imports |
 | `server/background.js` | Background Claude |
 | `server/demo-*.js` | Mock agent, question bank and lesson for demo mode (`*-en.js` is the English content) |
 | `web/` | The page (plain JavaScript, no build step); `i18n.js` is the English dictionary |

@@ -701,3 +701,30 @@ button.hcell:hover{outline:2px solid var(--text);outline-offset:1px}
 .srclines>div.hit{background:var(--accent-soft)}
 .srclines .ln{color:var(--text-3);min-width:3ch;text-align:right;flex:none;user-select:none}
 .srclines .lt{white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* ----- 讲义里的视频讲解 ----- */
+.lvideo{background:var(--surface);border:1px solid var(--border);border-radius:13px;padding:14px 16px;margin:0 0 26px}
+.lvideo.lvhint{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.lvideo.ready{padding:10px}
+.lvicon{width:36px;height:36px;border-radius:10px;background:var(--accent-soft);color:var(--accent-text);display:grid;place-items:center;flex:none}
+.lvplayer{display:block;width:100%;aspect-ratio:16/9;border-radius:9px;background:#0d1117}
+.lvplayer::cue{font:500 17px/1.4 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:rgba(0,0,0,.62);color:#fff}
+.lvchap{display:flex;flex-wrap:wrap;gap:6px;margin:10px 4px 0}
+.lvc{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:3px 10px 3px 4px;border-radius:999px;background:var(--surface-2);color:var(--text-2)}
+.lvc .n{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:600;background:var(--surface);color:var(--text-3)}
+.lvc:hover{color:var(--text)}
+.lvc.on{background:var(--accent-soft);color:var(--accent-text)}
+.lvc.on .n{background:var(--accent);color:#fff}
+.lvfoot{margin:10px 4px 2px;gap:8px;flex-wrap:wrap;font-size:12.5px}
+.lvfoot a.btn{text-decoration:none}
+.lvsteps{display:flex;flex-wrap:wrap;gap:8px 22px}
+.lvstep{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--text-3)}
+.lvstep.done{color:var(--ok)}
+.lvstep.now{color:var(--text);font-weight:550}
+.lvstep .i{width:15px;height:15px}
+.lvstep .dot{width:7px;height:7px;margin:0 4px;border-radius:50%;background:var(--border-2)}
+.lvstep .spin{width:13px;height:13px;margin:0 1px}
+.lvbar{height:4px;border-radius:2px;background:var(--surface-2);overflow:hidden;margin-top:12px}
+.lvbar i{display:block;height:100%;background:var(--accent);border-radius:2px;transition:width .4s}
+.lvfail{background:var(--bad-soft);border-radius:9px;padding:10px 12px}
+.lvideo.ready .lvfail{margin-bottom:10px}

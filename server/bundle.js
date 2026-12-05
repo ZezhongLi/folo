@@ -28,7 +28,7 @@ export function exportBundle(store, { topicIds } = {}) {
   const walk = (abs, rel, top) => {
     for (const d of store.fs.readdirSync(abs, { withFileTypes: true })) {
       const a = path.join(abs, d.name), r = `${rel}/${d.name}`;
-      if (d.isDirectory()) { if (!(top && d.name === 'sources')) walk(a, r, false); }   // 资料（本机路径、上传的文件）不导出
+      if (d.isDirectory()) { if (!(top && (d.name === 'sources' || d.name === 'videos'))) walk(a, r, false); }   // 资料（本机路径、上传的文件）和视频不导出
       else if (EXT.test(d.name)) files[r] = String(store.fs.readFileSync(a, 'utf8'));
     }
   };

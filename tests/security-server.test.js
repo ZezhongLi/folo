@@ -516,7 +516,7 @@ test('http: /api/action and /api/import only take application/json (a form or te
 });
 
 test('http: the page and static files carry the page CSP; /widget.html carries the sandbox CSP; dotfiles are not served', async t => {
-  const PAGE = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  const PAGE = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
   const WIDGET = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'";
   assert.deepEqual(staticHeaders('/index.html'), { 'content-security-policy': PAGE, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
   assert.deepEqual(staticHeaders('/app.js'), staticHeaders('/index.html'));

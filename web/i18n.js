@@ -216,6 +216,20 @@ const EXACT = {
   '不计分，选一个看看解释': 'Not scored. Pick one to see why.', '对了。': 'Right.', '不对。': 'Not quite.', '全部讲义': 'All lessons', '看讲义': 'View lesson',
   '等 Claude 上线后开始写': 'Waiting for Claude to come online', 'Claude 正在为你写这份讲义…': 'Claude is writing this lesson for you…', '，讲义写好后会自动出现在这里。': ' — the lesson will appear here when it is ready.',
   '通常不到一分钟。写好后会自动出现在这里。': 'Usually under a minute. It will appear here when ready.', '这份讲义没有写成': "This lesson wasn't written", '再试一次': 'Try again', '还没有这份讲义': 'No lesson yet', '让 Claude 写': 'Ask Claude to write it',
+  // ----- 视频讲解 -----
+  '视频讲解': 'Video explainer', '把这份讲义做成 1–2 分钟的动画': 'Turn this lesson into a 1–2 minute animation',
+  'Claude 写讲稿和动画代码，在你的电脑上渲染。大约 1–3 分钟。': 'Claude writes the narration and the animation code, and it renders on your computer. About 1–3 minutes.',
+  'Claude 写讲稿和动画代码，在你的电脑上渲染。大约 1–3 分钟。旁白用联网语音合成，讲稿文字会发给语音服务。': 'Claude writes the narration and the animation code, and it renders on your computer. About 1–3 minutes. The narration is spoken by an online voice: its text is sent to the speech service.',
+  'Claude 写讲稿和动画代码，在你的电脑上渲染。大约 1–3 分钟。旁白用本机的声音。': 'Claude writes the narration and the animation code, and it renders on your computer. About 1–3 minutes. The narration is spoken by a voice on this computer.',
+  '合成旁白': 'Narration', '只有字幕': 'Subtitles only', '旁白没有配上（语音服务没有响应）': 'No narration this time (the speech service did not answer)',
+  '生成视频': 'Make the video', '写分镜和动画代码': 'Storyboard and code', '渲染': 'Render', '检查画面': 'Check the frames',
+  '可以离开这个页面，做好后会自动出现在这里。': 'You can leave this page. The video appears here when it is ready.', '等 Claude 上线后开始做': 'Starts when Claude is online',
+  '视频没有做成': "The video wasn't made", '讲义已更新': 'Lesson has changed', '重新生成': 'Make it again', '查看动画代码': 'View the animation code', '不再提示': "Don't show again",
+  '视频讲解需要先安装 Manim（3Blue1Brown 的动画引擎）。在终端里运行': 'Video explainers need Manim (the 3Blue1Brown animation engine). In a terminal run', '或': 'or',
+  '，一分钟内这里会出现「生成视频」按钮。': ', and the “Make the video” button appears here within a minute.',
+  '先让 Claude 写好这份讲义，再生成视频。': 'Let Claude write this lesson first, then make the video.', '本机没有装 Manim，不能生成视频。': 'Manim is not installed on this computer, so the video cannot be made.',
+  '这台电脑上没有沙盒，后台 Claude 不能渲染视频。在终端里运行 /learn 后再试。': 'This computer has no sandbox, so background Claude cannot render videos. Run /learn in a terminal and try again.',
+  'Agent 没有做出视频': 'The agent did not make the video', '正在做视频': 'Making the video', '已取消': 'Cancelled',
   '讲简单点': 'Make it simpler', '讲深一点': 'Go deeper', '换个例子': 'Another example', '等 Claude 上线后重写': 'Will be rewritten when Claude is online', 'Claude 正在重写…': 'Claude is rewriting…',
   '上一份': 'Previous', '下一份': 'Next', '已告诉 Claude，重写好后会自动更新': 'Sent to Claude — the lesson will update when rewritten', '正在写讲义': 'Writing a lesson', 'Agent 没有写出讲义': 'Claude did not finish the lesson',
   '今天': 'Today', '没有学习': 'No study', '已补上': 'Made up', '已提前学完': 'Done early', '看计划': 'View plan', '先完成进行中的练习': 'Finish the current set first',
@@ -331,6 +345,12 @@ const EXACT = {
 
 const n = '(\\d+)';
 const PATTERNS = [
+  // ----- 视频讲解 -----
+  [new RegExp(`^渲染 ${n} / ${n}$`), 'Render $1 / $2'], [new RegExp(`^第 ${n} 次渲染：上一次出错了，Claude 改了代码$`), 'Render $1: the last one failed and Claude fixed the code'],
+  [/^旁白：(.+)（联网合成）$/, 'Narration: $1 (online voice)'],
+  [/^旁白：(.+)$/, 'Narration: $1'],
+  [new RegExp(`^根据讲义第 ${n} 版生成 · 本机渲染 · (\\d+:\\d+)$`), 'Made from lesson version $1 · rendered on this computer · $2'],
+  [new RegExp(`^渲染了 ${n} 次都没有成功：([\\s\\S]*)$`), 'Rendering failed $1 times: $2'],
   // ----- 资料 -----
   [new RegExp(`^读取中 ${n}/${n}$`), 'Reading $1/$2'], [/^1 个文件$/, '1 file'], [new RegExp(`^${n} 个文件$`), '$1 files'], [/^1 页$/, '1 page'], [new RegExp(`^${n} 页$`), '$1 pages'], [/^([\d,]+) 字$/, '$1 characters'], [/^提交 (\w+)$/, 'commit $1'],
   [new RegExp(`^第 (\\S+) 页（PDF 第 ${n} 页）$`), 'p. $1 (PDF p. $2)'], [new RegExp(`^第 ${n} 页$`), 'p. $1'], [new RegExp(`^第 ${n}–${n} 行$`), 'lines $1–$2'], [new RegExp(`^第 ${n} 行$`), 'line $1'],

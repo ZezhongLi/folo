@@ -12,7 +12,7 @@ const rank = name => { const i = RANK.findIndex(r => name.toLowerCase().includes
 const best = list => list.sort((a, b) => rank(path.basename(a)) - rank(path.basename(b)))[0] || null;
 const ls = dir => { try { return fs.readdirSync(dir).map(f => path.join(dir, f)); } catch { return []; } };
 
-function findBin(names, env) {
+export function findBin(names, env) {
   const dirs = [...(env.PATH || '').split(path.delimiter), '/opt/homebrew/bin', '/usr/local/bin', path.join(HOME, '.local', 'bin'), path.join(HOME, 'bin')].filter(Boolean);
   for (const n of names) for (const d of dirs) {
     const p = path.join(d, n);

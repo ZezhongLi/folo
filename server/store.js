@@ -41,11 +41,12 @@ export class Store {
   // ----- 回收站：重置和删除都不直接销毁数据，而是放进学习文件夹的 .trash/ 里，可以手动搬回来 -----
   trashPath(topicId, tag) { return path.join('.trash', `${safe(topicId)}-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}-${tag}`); }
   /** 把整个主题复制一份到回收站，返回相对路径。 */
-  backupTopic(topicId, tag) {
+  backupTopic(topicId, tag, { videos = true } = {}) {
     const rel = this.trashPath(topicId, tag);
     this.fs.mkdirSync(this.p('.trash'), { recursive: true });
-    const uploads = path.join(this.topicDir(topicId), 'sources', 'files');   // 上传的资料原地保留，不必每次重置都复制一份
-    this.fs.cpSync(this.topicDir(topicId), this.p(rel), { recursive: true, filter: src => src !== uploads && !src.startsWith(uploads + path.sep) });
+    const skip = [path.join(this.topicDir(topicId), 'sources', 'files')];   // 上传的资料原地保留，不必每次重置都复制一份
+    if (!videos) skip.push(this.videoDir(topicId));                         // 视频留在原地时也不用复制
+    this.fs.cpSync(this.topicDir(topicId), this.p(rel), { recursive: true, filter: src => !skip.some(d => src === d || src.startsWith(d + path.sep)) });
     this.purgeTrash(rel);
     return rel;
   }
@@ -144,6 +145,19 @@ export class Store {
   writeLesson(topicId, kpId, lesson) { this.io.writeJson(this.lessonFile(topicId, kpId), lesson); }
   readLessonState(topicId) { return this.io.readJson(path.join(this.topicDir(topicId), 'lessons', '_state.json'), {}); }
   writeLessonState(topicId, st) { this.io.writeJson(path.join(this.topicDir(topicId), 'lessons', '_state.json'), st); }
+
+  // ----- 视频讲解（一个知识点一段）：<知识点>.mp4 是成片，.json 是章节和字幕，.py 是场景代码 -----
+  videoDir(topicId) { return path.join(this.topicDir(topicId), 'videos'); }
+  videoFile(topicId, kpId, ext) { return path.join(this.videoDir(topicId), `${safe(kpId)}.${ext}`); }
+  readVideo(topicId, kpId) { return this.io.readJson(this.videoFile(topicId, kpId, 'json')); }
+  writeVideo(topicId, kpId, meta) { this.io.writeJson(this.videoFile(topicId, kpId, 'json'), meta); }
+  /** 有成片信息的知识点（文件名里的那一段）。 */
+  listVideos(topicId) {
+    try { return this.fs.readdirSync(this.videoDir(topicId)).filter(f => f.endsWith('.json') && f !== '_state.json').map(f => f.slice(0, -5)); }
+    catch { return []; }
+  }
+  readVideoState(topicId) { return this.io.readJson(path.join(this.videoDir(topicId), '_state.json'), {}); }
+  writeVideoState(topicId, st) { this.io.writeJson(path.join(this.videoDir(topicId), '_state.json'), st); }
 
   // ----- 事件队列 -----
   readEvents() { return this.io.readJson(this.p('.folo', 'events.json'), []); }

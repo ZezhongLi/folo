@@ -43,6 +43,7 @@ const ICONS = {
   up:'<path d="m6 15 6-6 6 6"/>',
   trash:'<path d="M4 7h16M9.5 7V4h5v3M6.5 7l1 13h9l1-13"/>',
   archive:'<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/>',
+  video:'<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9.5 4.5 2.5-4.5 2.5z"/>',
   stop:'<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/>',
 };
 const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24">${ICONS[n] || ''}</svg>`;
@@ -1112,7 +1113,7 @@ function renderLesson() {
   const revising = !!st?.revising;
   return `<div class="page lesson fade-in" data-lkey="${esc(id)}:${num(L.version)}">${head}
     <div class="row" style="margin:12px 0 18px;flex-wrap:wrap;gap:8px">${[['讲简单点', '请把这份讲义讲得更简单一些，少用术语，多用例子。'], ['讲深一点', '请把这份讲义讲得更深入一些，补充原理和边界情况。'], ['换个例子', '请换一组例子和图来讲这份讲义。']].map(([l, ask]) => `<button class="btn sm" data-a="lessonask" data-v="${esc(ask)}" ${revising ? 'disabled' : ''}>${l}</button>`).join('')}${revising ? `<span class="chip accent">${offline() ? '等 Claude 上线后重写' : 'Claude 正在重写…'}</span>` : ''}</div>
-    ${L.sections.map(s => lessonSection(s, id)).join('')}
+    ${L.sections.map((s, i) => lessonSection(s, id) + (i === 0 ? videoCard(id, L) : '')).join('')}
     ${L.sources?.length ? `<section class="lsec"><h2 class="lh">出处</h2>${L.sources.map((c, i) => citeBlock(c, `l:${id}:${i}`)).join('')}</section>` : ''}
     <div class="lfoot" id="lessonEnd">
       ${prev ? `<button class="btn sm ghost" data-a="openlesson" data-v="${esc(prev)}">${ic('left')} 上一份</button>` : '<span></span>'}
@@ -1124,6 +1125,50 @@ function renderLesson() {
     </div>
   </div>`;
 }
+// ---------- 视频讲解：把讲义做成一两分钟的动画（本机装了 Manim 才有） ----------
+const videoOf = id => D.videos?.[id];
+const videoHintOff = () => { try { return localStorage.getItem('folo.videoHint') === 'off'; } catch { return false; } };
+const VSTAGES = ['script', 'render', 'check'];
+/** 讲义页里的视频卡片：还没有 → 生成中 → 播放器。放在「一句话」下面。 */
+function videoCard(id, L) {
+  const V = D.video, v = videoOf(id);
+  if (!V) return '';   // 演示模式，或者服务不支持
+  const kp = encodeURIComponent(id);
+  if (v?.status === 'generating') {
+    const at = Math.max(0, VSTAGES.indexOf(v.stage)), total = num(v.total), ch = Math.min(num(v.chapter), total);
+    const pct = at === 0 ? 8 : at === 1 ? 20 + (total ? ch / total * 65 : 0) : 92;
+    const labels = ['写分镜和动画代码', v.voicing ? '合成旁白' : total && at === 1 ? `渲染 ${ch} / ${total}` : '渲染', '检查画面'];
+    return `<section class="lvideo">
+      <div class="lvsteps">${labels.map((l, i) => `<span class="lvstep ${i < at ? 'done' : i === at ? 'now' : ''}">${i < at ? ic('check') : i === at ? '<i class="spin"></i>' : '<i class="dot"></i>'}<span>${l}</span></span>`).join('')}</div>
+      <div class="lvbar"><i style="width:${Math.round(pct)}%"></i></div>
+      <div class="row" style="margin-top:10px;gap:10px"><span class="faint" style="font-size:12.5px;flex:1;min-width:0">${offline() && at === 0 ? '等 Claude 上线后开始做' : num(v.attempts) > 1 ? `第 ${num(v.attempts)} 次渲染：上一次出错了，Claude 改了代码` : '可以离开这个页面，做好后会自动出现在这里。'}</span><button class="btn sm" data-a="videocancel">取消</button></div>
+    </section>`;
+  }
+  const failed = v?.status === 'failed' ? `<div class="lvfail"><b>视频没有做成</b><div class="faint" style="font-size:12.5px;margin-top:2px;word-break:break-word">${esc(v.error || '')}</div><div class="row" style="margin-top:10px;gap:8px"><button class="btn sm primary" data-a="videogen" ${V.available ? '' : 'disabled'}>再试一次</button><button class="btn sm ghost" data-a="videodismiss">关闭</button></div></div>` : '';
+  if (v?.has) {
+    const src = `/api/video?kp=${kp}&v=${num(v.version)}`;
+    const stale = v.lessonVersion && L.version > v.lessonVersion;
+    return `<section class="lvideo ready">${failed}
+      <video class="lvplayer" controls playsinline preload="metadata" src="${src}"><track kind="captions" default srclang="${esc(D.topic?.explainLanguage || D.topic?.language || 'zh')}" label="CC" src="${src}&f=vtt"></video>
+      <div class="lvchap">${(v.chapters || []).map((c, i) => `<button class="lvc" data-a="vseek" data-v="${num(c.start)}"><span class="n">${i + 1}</span><span data-raw>${esc(c.title)}</span></button>`).join('')}</div>
+      <div class="row lvfoot"><span class="faint">根据讲义第 ${num(v.lessonVersion)} 版生成 · 本机渲染 · ${mm(num(v.duration))}</span><span class="faint">${v.voice ? `旁白：${esc(String(v.voice.name).replace(/^[a-z]{2}-[A-Z]{2}-|Neural$/g, ''))}${v.voice.online ? '（联网合成）' : ''}` : v.voiceFailed ? '旁白没有配上（语音服务没有响应）' : '只有字幕'}</span>${stale ? '<span class="chip warn">讲义已更新</span>' : ''}<span style="flex:1"></span>${failed ? '' : `<button class="btn sm ${stale ? '' : 'ghost'}" data-a="videogen" ${V.available ? '' : 'disabled'}>${ic('refresh')} 重新生成</button>`}<a class="btn sm ghost" href="${src}&f=py" target="_blank" rel="noopener">查看动画代码</a></div>
+    </section>`;
+  }
+  if (failed) return `<section class="lvideo">${failed}</section>`;
+  if (!V.available) {
+    if (videoHintOff()) return '';
+    return `<section class="lvideo lvhint"><span class="lvicon">${ic('video')}</span><div style="flex:1;min-width:0"><b>视频讲解</b><div class="muted" style="font-size:13px;margin-top:2px">视频讲解需要先安装 Manim（3Blue1Brown 的动画引擎）。在终端里运行 <code>uv tool install manim</code> 或 <code>pipx install manim</code>，一分钟内这里会出现「生成视频」按钮。</div></div><button class="btn sm ghost" data-a="videohintoff">不再提示</button></section>`;
+  }
+  return `<section class="lvideo lvhint"><span class="lvicon">${ic('video')}</span><div style="flex:1;min-width:0"><b>把这份讲义做成 1–2 分钟的动画</b><div class="muted" style="font-size:13px;margin-top:2px">Claude 写讲稿和动画代码，在你的电脑上渲染。大约 1–3 分钟。${V.voice ? V.voice.online ? '旁白用联网语音合成，讲稿文字会发给语音服务。' : '旁白用本机的声音。' : ''}</div></div><button class="btn" data-a="videogen">生成视频</button></section>`;
+}
+// 播放到哪一章，就点亮哪一章的按钮。直接改 DOM，不重绘（重绘会让视频从头开始）。
+document.addEventListener('timeupdate', e => {
+  const v = e.target; if (!v.classList?.contains('lvplayer')) return;
+  let cur = -1; const chips = [...v.closest('.lvideo').querySelectorAll('.lvc')];
+  chips.forEach((c, i) => { if (v.currentTime + 0.05 >= +c.dataset.v) cur = i; });
+  chips.forEach((c, i) => c.classList.toggle('on', i === cur));
+}, true);
+
 // ---------- 资料：学习者自己的 PDF、笔记、代码库 ----------
 /** 出处的位置写法：PDF 写页码（印刷页码和 PDF 页序不同时两个都写），文本和代码写文件和行号。 */
 function citeWhere(c) {
@@ -1299,9 +1344,9 @@ function onWidgetMessage(e) {
 }
 addEventListener('message', onWidgetMessage);
 
-// ---------- 重绘时保留小组件 ----------
-// 整页 innerHTML 重绘会让隔离框架重新加载、丢掉学习者操作到一半的状态。
-// 所以讲义页里有小组件时，只替换变了的部分：沿着"#app → … → 讲义页"这条路径原地更新，讲义页里没变的小节不动。
+// ---------- 重绘时保留小组件和视频 ----------
+// 整页 innerHTML 重绘会让隔离框架重新加载、丢掉学习者操作到一半的状态；正在播放的视频也会从头开始。
+// 所以讲义页里有小组件或视频时，只替换变了的部分：沿着"#app → … → 讲义页"这条路径原地更新，讲义页里没变的小节不动。
 const stampSrc = root => root.querySelectorAll('.page.lesson[data-lkey] > *').forEach(c => { c.__src = c.outerHTML; });
 function canMorph(oldP, newP, keep, neu) {
   if (oldP === keep) return newP === neu && oldP.children.length === newP.children.length;
@@ -1327,7 +1372,7 @@ function doMorph(oldP, newP, keep) {
 function swapApp(html) {
   const app = document.getElementById('app');
   const keep = app.querySelector('.page.lesson[data-lkey]');
-  if (keep && keep.querySelector('.lwidget iframe')) {
+  if (keep && keep.querySelector('.lwidget iframe, .lvplayer')) {
     const tpl = document.createElement('template'); tpl.innerHTML = html;
     const neu = [...tpl.content.querySelectorAll('.page.lesson[data-lkey]')].find(n => n.dataset.lkey === keep.dataset.lkey);
     if (neu && canMorph(app, tpl.content, keep, neu)) { doMorph(app, tpl.content, keep); return; }
@@ -1860,6 +1905,11 @@ const A = {
   lessonask: v => act('requestLesson', { kpId: U.lessonId, ask: trString(v) }).then(ok => ok && toast('已告诉 Claude，重写好后会自动更新', 'spark')),
   // 发给 Claude 的是一句固定的话：出错信息是小组件自己报的（不可信），只显示在页面上，不写进给 Claude 的指令
   widgetredo: () => { const kp = U.lessonId; if (U.werr) delete U.werr[kp]; act('requestLesson', { kpId: kp, ask: 'The interactive widget in this lesson failed to run in the browser. Fix it, or replace it with a simpler widget or a diagram.' }).then(ok => ok && toast('已告诉 Claude，重写好后会自动更新', 'spark')); },
+  videogen: () => act('requestVideo', { kpId: U.lessonId }),
+  videocancel: () => act('cancelVideo', { kpId: U.lessonId }),
+  videodismiss: () => act('dismissVideoError', { kpId: U.lessonId }),
+  videohintoff: () => { try { localStorage.setItem('folo.videoHint', 'off'); } catch { /* 存不了就只在这次关掉 */ } render(); },
+  vseek: (v, el) => { const p = el.closest('.lvideo')?.querySelector('video'); if (!p) return; p.currentTime = (+v || 0) + 0.06; p.play?.().catch?.(() => {}); },   // 稍微过一点章节起点：正好落在两条字幕的交界上时，两条会一起显示
   lstep: v => { (U.lstep ||= {})[U.lessonId] = +v; render(); },
   lshow: () => { (U.lshow ||= {})[U.lessonId] = true; render(); },
   lcheck: v => { const [i, j] = v.split(':').map(Number); ((U.lcheck ||= {})[U.lessonId] ||= {})[i] = j; render(); },

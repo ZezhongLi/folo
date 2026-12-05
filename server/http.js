@@ -50,7 +50,7 @@ const localPort = h => { const m = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d+)
 const isJson = req => /^application\/json\b/i.test(req.headers['content-type'] || '');
 
 // 页面和静态文件的安全响应头。页面只加载自己的脚本和样式，不联网到别处，也不能被别的网页嵌进去。
-const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 // /widget.html 是讲义里交互小组件的外壳：放在隔离框架里运行内嵌脚本，不能联网，也拿不到页面的身份。
 const WIDGET_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'";
 /** 某个静态路径该带的安全响应头。 */
@@ -98,6 +98,25 @@ export function createHttpServer(app, opts = {}) {
         try { result = await fn(app, body.args && typeof body.args === 'object' && !Array.isArray(body.args) ? body.args : {}); }
         catch (e) { return json(res, 200, { ok: false, error: e.message, state: app.state(body.set || '', body.lesson || '') }); }
         return json(res, 200, { ok: true, result: result ?? null, state: app.state(result?.setId || body.set || '', result?.kpId || body.lesson || '') });
+      }
+      // 视频讲解：成片（支持按范围读取，播放器拖动进度时用）、字幕、场景代码
+      if (req.method === 'GET' && p === '/api/video') {
+        let a = null;
+        try { a = app.videoAsset(url.searchParams.get('kp') || '', url.searchParams.get('f') || 'mp4'); } catch { /* 没有主题：按找不到算 */ }
+        const head = { 'content-type': a?.type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
+        if (a?.text != null) { res.writeHead(200, head); return res.end(a.text); }
+        let size = -1;
+        try { const s = fs.statSync(a.file); if (s.isFile()) size = s.size; } catch { /* 找不到 */ }
+        if (size < 0) { res.writeHead(404, { 'x-content-type-options': 'nosniff' }); return res.end('not found'); }
+        const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+        if (m && (m[1] || m[2])) {
+          let start = m[1] ? +m[1] : Math.max(0, size - +m[2]), end = m[1] && m[2] ? Math.min(+m[2], size - 1) : size - 1;
+          if (start >= size || start > end) { res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end(); }
+          res.writeHead(206, { ...head, 'accept-ranges': 'bytes', 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
+          return fs.createReadStream(a.file, { start, end }).pipe(res);
+        }
+        res.writeHead(200, { ...head, 'accept-ranges': 'bytes', 'content-length': size });
+        return fs.createReadStream(a.file).pipe(res);
       }
       // 导出：所有主题打成一个 JSON 文件下载（和 folo export 一样）
       if (req.method === 'GET' && p === '/api/export') {

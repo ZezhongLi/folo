@@ -67,7 +67,23 @@ function sweep(page, state, label, found) {
     shot('lesson', `U.view = 'learn'; U.lessonId = ${kp}`);
     shot('lesson later steps', `U.view = 'learn'; U.lessonId = ${kp}; U.lstep = { [${kp}]: 9 }; U.lshow = { [${kp}]: true }; U.lcheck = { [${kp}]: { 0: 0, 1: 1 } }`);
     shot('lesson widget error', `U.view = 'learn'; U.lessonId = ${kp}; U.werr = { [${kp}]: 'x is not defined' }`);
-    page.run('U.werr = {}; U.lstep = {}; U.lshow = {}; U.lcheck = {}');
+    // 视频讲解的每一种卡片（本机有没有装 Manim 都要看一遍）
+    const video = (what, info, v) => shot('lesson video ' + what, `U.view = 'learn'; U.lessonId = ${kp}; D.video = ${JSON.stringify(info)}; D.videos = ${v ? `{ [${kp}]: ${JSON.stringify(v)} }` : '{}'}`);
+    const on = { available: true, tex: false, sandbox: true }, made = { has: true, version: 2, title: 'Packages', duration: 88, lessonVersion: 1, chapters: [{ title: 'Why packages', start: 0 }, { title: 'Importing', start: 31 }] };
+    video('not installed', { ...on, available: false });
+    video('offer', on);
+    for (const [stage, attempts] of [['script', 0], ['render', 1], ['render', 2], ['check', 1]]) video(`${stage} ${attempts}`, on, { status: 'generating', stage, chapter: 2, total: 5, attempts });
+    video('failed', on, { status: 'failed', error: '渲染了 4 次都没有成功：NameError: name is not defined' });
+    video('failed, no Manim', on, { status: 'failed', error: '本机没有装 Manim，不能生成视频。' });
+    video('failed, no sandbox', on, { status: 'failed', error: '这台电脑上没有沙盒，后台 Claude 不能渲染视频。在终端里运行 /learn 后再试。' });
+    video('failed, nothing made', on, { status: 'failed', error: 'Agent 没有做出视频' });
+    video('ready', on, { status: 'ready', ...made });
+    video('ready, last try failed', on, { status: 'failed', error: '已取消', ...made });
+    const ver = page.run('D.lesson.version');
+    page.run('D.lesson.version = 9');   // 讲义比视频新：卡片上多一个「讲义已更新」
+    video('ready, lesson changed', on, { status: 'ready', ...made });
+    page.run(`D.lesson.version = ${ver}`);
+    page.run('U.werr = {}; U.lstep = {}; U.lshow = {}; U.lcheck = {}; D.videos = {}');
   }
   for (const id of points.slice(0, 3)) shot('lesson page ' + id, `U.view = 'learn'; U.lessonId = ${JSON.stringify(id)}`);
   shot('setup', "U.view = 'practice'; U.showSetup = true");

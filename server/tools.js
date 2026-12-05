@@ -87,7 +87,7 @@ export const TOOLS = [
       sections: { type: 'array', description: 'Ordered sections; kinds in this fixed order, each at most once: oneliner → concept → walkthrough → foryou → pitfalls → cheatsheet → check. oneliner and concept are required. Shapes: {kind:"oneliner", text, why?} · {kind:"concept"|"foryou", blocks:[block]} · {kind:"walkthrough", code, lang?, steps:[{lines:[1-based line numbers], text, svg?: drawing of the state after this step — same viewBox and positions in every step}], verified?, output?, predict?: hide the output until the last step} · {kind:"pitfalls", items:[{think, actually, yours?}]} · {kind:"cheatsheet", rows:[[when, what]]} · {kind:"check", items:[{q, options:[2-4 strings], answer: 0-based index, why}]}. A block is one of: {type:"text", text} · {type:"code", code, lang?, caption?} · {type:"callout", tone:"key"|"tip"|"warn", text} · {type:"table", head?, rows} · {type:"diagram", svg, caption} · {type:"diagram", compare:{left:{title, code?|points?, lang?}, right:{...}}, caption} · {type:"widget", html, caption, fallback} (one small self-contained interactive, see the skill).', items: { type: 'object' } },
     }, ['kpId', 'title', 'sections']) },
   { name: 'get_detail', fn: 'toolGetDetail',
-    description: 'Read details on demand. ref: syllabus | plan | assistant | wrongbook | set:<setId> | question:<setId>/<qid> | thread:<setId>/<qid> | kp:<kpId> | lesson:<kpId>',
+    description: 'Read details on demand. ref: syllabus | plan | assistant | wrongbook | set:<setId> | question:<setId>/<qid> | thread:<setId>/<qid> | kp:<kpId> | lesson:<kpId> | video:<kpId>',
     inputSchema: S({ ref: str('see description') }, ['ref']) },
 ];
 
@@ -107,9 +107,17 @@ export const SOURCE_TOOLS = [
     description: 'Propose a file or folder on this computer as learning material for the current topic (only when the learner asked for it in the terminal). It is NOT read until the learner confirms it on the Sources page.',
     inputSchema: S({ path: str('absolute path (or ~/...) of a PDF, a notes folder or a code repository'), title: str('optional display name') }, ['path']) },
 ];
-export const ALL_TOOLS = [...TOOLS, ...SOURCE_TOOLS];
-/** 某个 App 能用的工具：没有资料功能时不列资料工具；后台进程不列只给终端会话的工具。 */
-export const toolsFor = (app, { background = false } = {}) => ALL_TOOLS.filter(t => (!t.local || app?.sources) && !(background && t.terminalOnly));
+// 视频讲解（见 video.js）。本机装了 Manim 才有用；渲染要等，所以和 wait_for_event 一样是异步的。
+export const VIDEO_TOOLS = [
+  { name: 'save_video', fn: 'toolSaveVideo', video: true, ctx: true,
+    description: 'Render and save the short animated explainer for ONE knowledge point, in answer to a video.generate event. `code` is one complete Manim (Community edition) Python script as described in the "Making a lesson video" section of the skill. The call blocks while the video renders (up to about 4 minutes). Returns {ok:false, errors:[...]} when the script is rejected or fails to render — fix those and call again with the whole script; {final:true} means stop trying.',
+    inputSchema: S({ kpId: str('knowledge point id from the event'), title: str('Video title, usually the lesson title.'), code: str('The whole Python script: `from manim import *`, `from folo_scene import *`, then `class Lesson(LessonScene):` with construct().') }, ['kpId', 'title', 'code']) },
+];
+export const ALL_TOOLS = [...TOOLS, ...SOURCE_TOOLS, ...VIDEO_TOOLS];
+/** 后台进程能不能渲染视频：本机装了 Manim，而且有沙盒（场景代码是 Python，后台进程不能不加隔离地运行它）。 */
+const bgVideo = app => { const v = app?.videoInfo?.(); return !!(v?.available && v.sandbox); };
+/** 某个 App 能用的工具：没有资料功能时不列资料工具；后台进程不列只给终端会话的工具，不能渲染视频时也不列视频工具。 */
+export const toolsFor = (app, { background = false } = {}) => ALL_TOOLS.filter(t => (!t.local || app?.sources) && (!t.video || (app?.opts?.video && (!background || bgVideo(app)))) && !(background && t.terminalOnly));
 
 const BY_NAME = Object.fromEntries(ALL_TOOLS.map(t => [t.name, t]));
 
@@ -117,7 +125,7 @@ const BY_NAME = Object.fromEntries(ALL_TOOLS.map(t => [t.name, t]));
 export async function callLocal(app, name, args = {}, ctx = {}) {
   const t = BY_NAME[name];
   if (!t) throw new Error(`unknown tool: ${name}`);
-  if (t.local && !app.sources) throw new Error(`${name} is only available in the local version`);
+  if ((t.local && !app.sources) || (t.video && !app.opts?.video)) throw new Error(`${name} is only available in the local version`);
   app.touch(ctx.agentId);
   const out = t.wait || t.ctx ? await app[t.fn](args || {}, ctx) : app[t.fn](args || {});
   app.touch(ctx.agentId);

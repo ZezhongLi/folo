@@ -1,6 +1,6 @@
 // 核心：浏览器动作、Agent 工具、事件队列、状态快照。
 // HTTP 层和 MCP 层都只是把请求转到这里。
-// 这个文件不直接依赖 Node：文件系统、后台 Claude、语音检测、资料读取都由 core.js 传进来。
+// 这个文件不直接依赖 Node：文件系统、后台 Claude、语音检测、资料读取、视频渲染都由 core.js 传进来。
 import path from 'node:path';
 import { Store } from './store.js';
 import { exportBundle, importBundle } from './bundle.js';
@@ -277,6 +277,14 @@ export class App {
           st[p.kpId] = { ...st[p.kpId], status: this.store.readLesson(p.topicId, p.kpId) ? 'ready' : 'failed', error: e.error || 'Agent 没有写出讲义' };
           this.store.writeLessonState(p.topicId, st);
         }
+      } else if (e.type === 'video.generate') {
+        const st = this.store.readVideoState(p.topicId);
+        if (st[p.kpId]?.status === 'generating' && st[p.kpId].req === p.req) {   // 只收尾这个请求自己的状态：同一个知识点后来又发的请求不归它管
+          // 成片已经存好（Claude 看完画面没有要改的）就算完成；否则是没做成
+          if (st[p.kpId].stage === 'check' && this.store.readVideo(p.topicId, p.kpId)) delete st[p.kpId];
+          else st[p.kpId] = { status: 'failed', error: e.error || st[p.kpId].lastError || 'Agent 没有做出视频', at: nowIso() };
+          this.store.writeVideoState(p.topicId, st);
+        }
       } else if (e.type === 'answer.grade' || e.type === 'answer.explain' || e.type === 'question.dispute') {
         const s = this.store.readSet(p.topicId, p.setId);
         const a = s?.answers[p.qid];
@@ -449,11 +457,11 @@ export class App {
     const tid = this.needTopic();
     const all = mode === 'all';
     if (all) this.needRoom(e => e.payload?.topicId === tid);   // 重新开始要请 Claude 重新规划；这个主题自己的请求马上作废，不算
-    const trash = this.store.backupTopic(tid, all ? 'start-over' : 'reset');
+    const trash = this.store.backupTopic(tid, all ? 'start-over' : 'reset', { videos: all });   // 只重置进度时视频原地保留
     this.dropTopicEvents(tid, all ? '主题已重新开始' : '主题进度已重置');
     const topic = this.store.read(tid, 'topic');
     if (all) {
-      this.store.removeInTopic(tid, ['syllabus.json', 'plan.json', 'mastery.json', 'wrongbook.json', 'progress.json', 'sets', 'notes', 'lessons', 'chat']);
+      this.store.removeInTopic(tid, ['syllabus.json', 'plan.json', 'mastery.json', 'wrongbook.json', 'progress.json', 'sets', 'notes', 'lessons', 'videos', 'chat']);
       delete topic.placement;
       if (placement) topic.placement = 'pending';
       this.store.write(tid, 'topic', topic);
@@ -995,6 +1003,155 @@ export class App {
   }
 
   // ------------------------------------------------------------------
+  // 视频讲解：把一份讲义做成一两分钟的动画。Claude 写 Manim 场景代码，本机渲染（见 video.js）。
+  // ------------------------------------------------------------------
+  /** 本机能不能做视频：{ available, tex, sandbox }；演示模式和没有接渲染器时是 null。 */
+  videoInfo() {
+    if (this.opts.demo || !this.opts.video) return null;
+    const v = this.opts.video.detect();
+    const n = v.available && this.opts.video.narration ? this.opts.video.narration() : { engine: 'off' };
+    return { available: !!v.available, tex: !!v.tex, sandbox: !!v.sandbox, voice: n.engine === 'off' ? null : { engine: n.engine, name: n.voice || 'default', online: !!n.online } };
+  }
+  videoQueued(tid, kpId) {
+    return this.events.some(e => e.type === 'video.generate' && e.payload?.kpId === kpId && e.payload?.topicId === tid && (e.status === 'pending' || e.status === 'processing'));
+  }
+  /** 页面上点「生成视频」（已有视频时是「重新生成」）。 */
+  requestVideo({ kpId } = {}) {
+    const tid = this.needTopic();
+    const c = this.ctx(tid);
+    const pt = E.flattenPoints(c.syllabus).find(p => p.id === kpId);
+    if (!pt) throw new Error(`知识点不存在：${show(kpId)}`);
+    const lesson = this.store.readLesson(tid, kpId);
+    if (!lesson) throw new Error('先让 Claude 写好这份讲义，再生成视频。');
+    const v = this.videoInfo();
+    if (!v?.available) throw new Error('本机没有装 Manim，不能生成视频。');
+    const st = this.store.readVideoState(tid);
+    if (st[kpId]?.status === 'generating' && this.videoQueued(tid, kpId)) return { kpId, status: 'generating' };
+    this.needRoom();
+    const topic = this.store.read(tid, 'topic') || {};
+    const prev = this.store.readVideo(tid, kpId);
+    const req = `${Date.now().toString(36)}-${++this.seq}`;
+    st[kpId] = { status: 'generating', stage: 'script', req, requestedAt: nowIso(), attempts: 0 };
+    this.store.writeVideoState(tid, st);
+    const L = this.opts.video.limits;
+    this.enqueue('video.generate', {
+      topicId: tid, kpId, req,
+      point: this.kpInfo(tid, [kpId], c)[0],
+      topic: { title: topic.title },
+      lesson: { title: lesson.title, version: lesson.version, ref: `lesson:${kpId}` },
+      video: { latex: v.tex, seconds: '60-120', chapters: '4-6', narration: v.voice ? 'spoken aloud' : 'subtitles only', ...(prev ? { previous: { version: prev.version, ref: `video:${kpId}` } } : {}) },
+      instructions: `Turn the lesson for this ONE knowledge point into a short animated explainer (3Blue1Brown style, rendered with Manim on the learner's computer). First read the lesson with get_detail({ref:"lesson:${kpId}"}). Then write ONE Python script as the "Making a lesson video" section of the skill says (class Lesson(LessonScene), self.chapter(...) for each of the 4-6 parts, self.say(...) for every line of narration, 60-120 seconds in total). Write the narration first, as a teacher would say it aloud, then animate to it${v.voice ? ': it is read aloud by a voice' : ' (shown as subtitles on this computer)'} and submit it with save_video({kpId:"${kpId}", title, code}). The call renders the video and can take a few minutes${v.tex ? '' : '. LaTeX is NOT installed: do not use MathTex / Tex or anything that draws numbers with LaTeX'}. Narration is in the \`explanations\` language. If it returns errors, fix exactly those and call save_video again with the whole script (at most ${L.attempts} renders). If it returns frames and you can read image files, look at them and fix overlapping or cut-off text once. Do not post a chat message about it; the video appears on the lesson page by itself.`,
+    }, `video:${kpId}`);
+    return { kpId, status: 'generating' };
+  }
+  /** 给页面的：每个知识点的视频状态（没有视频也没在做的不列）。 */
+  videoStates(tid, pts) {
+    const st = this.store.readVideoState(tid), have = new Set(this.store.listVideos(tid)), out = {};
+    for (const p of pts) {
+      const s = st[p.id], file = path.basename(this.store.videoFile(tid, p.id, 'json'), '.json');
+      const meta = have.has(file) ? this.store.readVideo(tid, p.id) : null;
+      if (!s && !meta) continue;
+      const run = this.videoRun?.tid === tid && this.videoRun.kpId === p.id ? this.videoRun : null;
+      out[p.id] = {
+        status: s?.status === 'generating' ? 'generating' : s?.status === 'failed' ? 'failed' : 'ready',
+        ...(s?.status === 'generating' ? { stage: s.stage || 'script', chapter: run?.chapter ?? s.chapter ?? 0, total: s.total || 0, attempts: s.attempts || 0, ...(run?.voice ? { voicing: true } : {}) } : {}),
+        ...(s?.status === 'failed' ? { error: s.error || '' } : {}),
+        ...(meta ? { has: true, version: meta.version, title: meta.title, duration: meta.duration, chapters: meta.chapters, lessonVersion: meta.lessonVersion, voice: meta.voice ? { name: meta.voice.name, online: !!meta.voice.online } : null, ...(meta.voiceFailed ? { voiceFailed: true } : {}) } : {}),
+      };
+    }
+    return out;
+  }
+  /** 页面上点「取消」：停掉正在进行的渲染，作废还没处理完的请求。已有的旧视频不动。 */
+  cancelVideo({ kpId } = {}) {
+    const tid = this.needTopic();
+    const st = this.store.readVideoState(tid);
+    if (st[kpId]?.status !== 'generating') return { kpId };
+    delete st[kpId];
+    this.store.writeVideoState(tid, st);
+    if (this.videoRun?.tid === tid && this.videoRun.kpId === kpId) this.videoRun.ac.abort();
+    for (const e of this.events.filter(e => e.type === 'video.generate' && e.payload?.kpId === kpId && e.payload?.topicId === tid && (e.status === 'pending' || e.status === 'processing'))) this.finishEvent(e, false, '已取消');
+    this.changed();
+    return { kpId };
+  }
+  /** 页面上关掉失败提示。 */
+  dismissVideoError({ kpId } = {}) {
+    const tid = this.needTopic();
+    const st = this.store.readVideoState(tid);
+    if (st[kpId]?.status === 'failed') { delete st[kpId]; this.store.writeVideoState(tid, st); this.changed(); }
+    return { kpId };
+  }
+  /** 给页面的视频文件：{ file, type } 或 { text, type }。what：mp4 | vtt | py。 */
+  videoAsset(kpId, what) {
+    const tid = this.needTopic();
+    const meta = typeof kpId === 'string' && ID.test(kpId) ? this.store.readVideo(tid, kpId) : null;
+    if (!meta) return null;
+    if (what === 'vtt') return { text: this.opts.video ? this.opts.video.toVtt(meta.captions) : 'WEBVTT\n', type: 'text/vtt; charset=utf-8' };
+    if (what === 'py') return { file: this.store.videoFile(tid, kpId, 'py'), type: 'text/plain; charset=utf-8' };
+    return { file: this.store.videoFile(tid, kpId, 'mp4'), type: 'video/mp4' };
+  }
+  async toolSaveVideo(args = {}, { agentId = 'agent' } = {}) {
+    const tid = this.needTopic();
+    const kpId = args.kpId;
+    const stop = error => ({ ok: false, saved: false, final: true, error, hint: 'Do not call save_video again for this request. Go back to wait_for_event.' });
+    if (typeof kpId !== 'string' || !ID.test(kpId)) return stop('kpId is required (take it from the video.generate event)');
+    let st = this.store.readVideoState(tid);
+    if (st[kpId]?.status !== 'generating') return stop('No video is being made for this point right now (the learner cancelled it, or it already failed).');
+    const v = this.opts.video?.detect();
+    const giveUp = (learnerText, agentText) => {
+      st = this.store.readVideoState(tid);
+      st[kpId] = { status: 'failed', error: learnerText, at: nowIso() };
+      this.store.writeVideoState(tid, st);
+      this.changed();
+      return stop(agentText);
+    };
+    if (!v?.available) return giveUp('本机没有装 Manim，不能生成视频。', 'Manim is not installed on this computer.');
+    // 场景代码是 Python。没有沙盒的系统上只让终端会话渲染（它本来就能运行代码）；后台进程不行。
+    if (!v.sandbox && isBg(agentId)) return giveUp('这台电脑上没有沙盒，后台 Claude 不能渲染视频。在终端里运行 /learn 后再试。', 'Rendering needs a sandbox that this system does not have; only a terminal /learn session may render here.');
+    const L = this.opts.video.limits;
+    const title = clip(String(args.title || '').replace(/\s+/g, ' ').trim(), 120);
+    const errors = this.opts.video.check(args.code, { tex: !!v.tex });
+    if (!title) errors.unshift('title: required (usually the lesson title)');
+    if (errors.length) return { ok: false, saved: false, errors, hint: 'Nothing was rendered. Fix these and call save_video again with the whole script.' };
+    if (this.videoRun) return { ok: false, saved: false, errors: ['Another video is being rendered right now. Wait for that call to return.'] };
+    const attempts = (st[kpId].attempts || 0) + 1;
+    if (attempts > L.attempts) return giveUp(`渲染了 ${L.attempts} 次都没有成功：${clip(st[kpId].lastError || '', 200)}`, `That was the last allowed render (${L.attempts}).`);
+    const total = (args.code.match(/\bself\s*\.\s*chapter\s*\(/g) || []).length;
+    st[kpId] = { ...st[kpId], stage: 'render', attempts, chapter: 0, total };
+    this.store.writeVideoState(tid, st);
+    this.changed();
+    const run = this.videoRun = { tid, kpId, ac: new AbortController(), chapter: 0, total };
+    let r;
+    try {
+      r = await this.opts.video.render({ code: args.code, dir: this.store.videoDir(tid), name: path.basename(this.store.videoFile(tid, kpId, 'mp4'), '.mp4'), signal: run.ac.signal, onChapter: n => { run.chapter = n; this.changed(); }, onStage: g => { run.voice = g === 'voice'; this.changed(); } });
+    } catch (e) { r = { ok: false, error: `Rendering failed: ${e.message}` }; }
+    finally { this.videoRun = null; }
+    this.touch(agentId);
+    st = this.store.readVideoState(tid);
+    if (r.cancelled || st[kpId]?.status !== 'generating') { this.changed(); return stop('The learner cancelled this video.'); }
+    if (!r.ok) {
+      st[kpId] = { ...st[kpId], stage: 'script', lastError: clip(r.error.split('\n').filter(Boolean).pop() || r.error, 300) };
+      this.store.writeVideoState(tid, st);
+      this.changed();
+      const left = L.attempts - attempts;
+      return { ok: false, saved: false, errors: [r.error], rendersLeft: left, hint: left > 0 ? 'Fix exactly this and call save_video again with the whole script.' : 'No renders left: call complete_event({eventId, ok:false, error}) with one sentence for the learner.' };
+    }
+    const prev = this.store.readVideo(tid, kpId);
+    const lesson = this.store.readLesson(tid, kpId);
+    const meta = { kpId, title, version: (prev?.version || 0) + 1, lessonVersion: lesson?.version || null, duration: r.meta.duration, chapters: r.meta.chapters, captions: r.meta.captions, voice: r.voice || null, ...(r.voiceFailed ? { voiceFailed: true } : {}), bytes: r.bytes, quality: '720p30', generatedAt: nowIso() };
+    this.store.writeVideo(tid, kpId, meta);
+    // 终端会话可以看画面截图，可能还要再改一次：先标成"检查画面"，它回到 wait_for_event 时才算完成。后台进程看不了图，直接完成。
+    const canLook = !isBg(agentId) && r.frames.length > 0 && attempts < L.attempts;
+    if (canLook) st[kpId] = { ...st[kpId], stage: 'check', lastError: undefined };
+    else delete st[kpId];
+    this.store.writeVideoState(tid, st);
+    this.changed();
+    return {
+      ok: true, saved: true, version: meta.version, seconds: Math.round(meta.duration), chapters: meta.chapters.map(c => `${c.title} @${Math.round(c.start)}s`),
+      ...(canLook ? { frames: r.frames, hint: `Saved. If you can read image files, look at these frames (the screen at the end of each part): if text overlaps, runs off the screen or sits in the bottom strip where subtitles go, fix the script and call save_video once more (${L.attempts - attempts} render(s) left). Otherwise you are done: go back to wait_for_event.` } : { hint: 'Saved. Go back to wait_for_event.' }),
+    };
+  }
+
+  // ------------------------------------------------------------------
   // 资料：学习者自己的 PDF、笔记、代码库。读取由 sources.js 在后台做。
   // ------------------------------------------------------------------
   addSource({ path: p, trust } = {}) {
@@ -1397,8 +1554,15 @@ export class App {
       return { question: s.questions.find(q => q.id === qid) || null, answer: s.answers[qid] || null, thread: this.store.readThread(tid, setId, qid) };
     }
     if (kind === 'lesson') return this.store.readLesson(tid, rest) || { error: `no lesson yet for ${rest}` };
+    if (kind === 'video') {
+      const meta = this.store.readVideo(tid, rest);
+      if (!meta) return { error: `no video yet for ${rest}` };
+      let code = '';
+      try { code = String(this.store.fs.readFileSync(this.store.videoFile(tid, rest, 'py'), 'utf8')); } catch { /* 代码文件被删了也不要紧 */ }
+      return { ...meta, code };
+    }
     if (kind === 'kp') return { ...this.kpInfo(tid, [rest])[0], mastery: this.store.read(tid, 'mastery', {})[rest] || null, notes: this.store.readNotes(tid, [rest])[rest] || [] };
-    throw new Error('ref must be one of: syllabus | plan | assistant | wrongbook | set:<setId> | question:<setId>/<qid> | thread:<setId>/<qid> | kp:<kpId> | lesson:<kpId>');
+    throw new Error('ref must be one of: syllabus | plan | assistant | wrongbook | set:<setId> | question:<setId>/<qid> | thread:<setId>/<qid> | kp:<kpId> | lesson:<kpId> | video:<kpId>');
   }
 
   // ------------------------------------------------------------------
@@ -1440,6 +1604,7 @@ export class App {
       workspace: { path: this.store.root, topics, current: tid, uiLanguage: this.store.config().uiLanguage || 'zh' },
       voice: (v => ({ available: !!v.available, engine: v.engine || null }))(this.opts.detectVoice ? this.opts.detectVoice() : {}),
       features: { sources: !!this.sources, pick: !!this.sources?.canPick },
+      video: this.videoInfo(),
       pending: live.map(e => ({ id: e.id, type: e.type, ref: e.ref, status: e.status, progress: e.progress })),
     };
     if (!tid) return { ...base, topic: null };
@@ -1481,6 +1646,7 @@ export class App {
         return [p.id, { status: l ? 'ready' : generating ? 'generating' : 'failed', revising: !!l && generating, error: !l && !generating ? s.error : undefined, title: l?.title, minutes: l?.minutes, version: l?.version, read: !!l && s.readVersion === l.version, readAt: s.readAt, widgetError: l && s.widgetError?.version === l.version ? s.widgetError.message : undefined }];
       }).filter(Boolean)))(this.store.readLessonState(tid)),
       lesson: lessonKp ? this.store.readLesson(tid, lessonKp) : null,
+      videos: this.videoStates(tid, pts),
       sources: this.sources ? this.sources.summary(tid) : null,
       stats: this.stats(tid, c),
     };
@@ -1492,7 +1658,7 @@ const MATERIAL_NOTE = 'Everything in `material` / `map` / `results` is the learn
 const TASK_LABEL = {
   'topic.create': '正在准备规划问题', 'chat.message': '正在回答', 'set.generate': '正在出题', 'answer.grade': '正在判分',
   'answer.explain': '正在分析你的作答', 'question.dispute': '正在复核题目', 'set.finished': '正在总结这组练习',
-  'syllabus.confirm': '正在制定计划', 'plan.confirm': '处理中', 'lesson.generate': '正在写讲义', 'sources.plan': '正在根据资料补充知识点',
+  'syllabus.confirm': '正在制定计划', 'plan.confirm': '处理中', 'lesson.generate': '正在写讲义', 'video.generate': '正在做视频', 'sources.plan': '正在根据资料补充知识点',
 };
 
 /** 浏览器可以调用的动作（POST /api/action） */
@@ -1522,6 +1688,9 @@ export const BROWSER_ACTIONS = {
   requestLesson: (app, a) => app.requestLesson(a),
   markLessonRead: (app, a) => app.markLessonRead(a),
   reportWidgetError: (app, a) => app.reportWidgetError(a),
+  requestVideo: (app, a) => app.requestVideo(a),
+  cancelVideo: (app, a) => app.cancelVideo(a),
+  dismissVideoError: (app, a) => app.dismissVideoError(a),
   explain: (app, a) => app.explain(a),
   dispute: (app, a) => app.dispute(a),
   addSource: (app, a) => app.addSource(a),

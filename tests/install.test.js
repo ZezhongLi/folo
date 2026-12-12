@@ -92,7 +92,8 @@ test('the installed copy starts and serves the UI', async t => {
 
 test('global skill: install, first-run question data, setup, and tool calls over the CLI', async t => {
   const base = tmp();
-  const env = { FOLO_HOME: path.join(base, 'app'), FOLO_CONFIG: path.join(base, 'config.json'), FOLO_SKILLS_DIR: path.join(base, 'skills') };
+  // 可选功能关掉，结果不受这台电脑装了什么影响（问不问可选功能另有测试）
+  const env = { FOLO_HOME: path.join(base, 'app'), FOLO_CONFIG: path.join(base, 'config.json'), FOLO_SKILLS_DIR: path.join(base, 'skills'), FOLO_VIDEO: 'off', FOLO_VOICE: 'off' };
   const ws = path.join(base, '我的 学习');   // 路径里有中文和空格
   let pid = null;
   t.after(() => { try { if (pid) process.kill(pid); } catch { /* 已退出 */ } fs.rmSync(base, { recursive: true, force: true }); });

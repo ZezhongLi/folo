@@ -30,6 +30,8 @@ This installs the program to `~/.folo/app` and adds a global `learn` skill to `~
 
 The first time, it asks where to keep your study data (default `~/Documents/Folo`). To move it later: `node ~/.folo/app/bin/folo.js setup <new folder>`.
 
+It then asks once whether you want the two optional features, [video explainers](#what-you-can-do) and voice input. For the ones you pick it shows every command it would run, with download sizes and what leaves your computer, and installs them only after you agree (on macOS; elsewhere it points you to the steps). You can ask it later too ("set up voice input"); `node ~/.folo/app/bin/folo.js extras` shows what is installed.
+
 - **Upgrade**: run the same `install` command again. Study data is not touched.
 - **Install somewhere else**: set the `FOLO_HOME` environment variable.
 
@@ -118,7 +120,7 @@ node ~/.folo/app/bin/folo.js where     # show where your study data is
 |---|---|---|
 | ![The topics map with mastery per point](docs/screenshots/topics-map.png) | ![Questions and accuracy per day](docs/screenshots/stats.png) | ![The mistakes book](docs/screenshots/mistakes.png) |
 
-**Voice input (optional).** If a local Whisper is installed (`brew install whisper-cpp` plus a model in `~/.folo/models/`), a microphone button appears in the input boxes. Audio is transcribed on your machine and never uploaded. Run `node ~/.folo/app/bin/folo.js voice` to see whether it was found and why not. Folo never downloads a model for you.
+**Voice input (optional).** If a local Whisper is installed (`brew install whisper-cpp` plus a model in `~/.folo/models/`), a microphone button appears in the input boxes. Audio is transcribed on your machine and never uploaded. Run `node ~/.folo/app/bin/folo.js voice` to see whether it was found and why not. Folo itself never downloads a model; the tutor can install one for you after you agree (see [Install](#install)).
 
 **Video explainers (optional).** If [Manim](https://www.manim.community/) (the open-source animation engine behind 3Blue1Brown's videos) is installed, each lesson gets a "Make the video" card: your tutor writes the narration and the animation code, your computer renders a 1–2 minute film with chapters and subtitles, and it plays on the lesson page. Install it with `uv tool install manim` (or `pipx install manim`); the card appears within a minute. Nothing is uploaded. By default the film has subtitles and no sound; for spoken narration set `"videoVoice"` in `~/.folo/config.json` (or `FOLO_VIDEO_VOICE`) to `"system"` / `"system:<voice>"` (the macOS voice, fully local) or `"edge:<voice>"`, for example `"edge:en-US-AndrewNeural"` (Microsoft neural voices through `uv tool install edge-tts`; this sends the narration text, and nothing else, to Microsoft through the unofficial Edge read-aloud endpoint). The code the tutor writes runs in a macOS sandbox with no network access; on other systems only a terminal `/learn` session can render. Without LaTeX installed, formulas are drawn as plain text. Set `FOLO_VIDEO=off` to turn the feature off.
 

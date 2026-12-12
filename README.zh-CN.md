@@ -30,6 +30,8 @@ npx github:ZezhongLi/folo install
 
 **第一次使用时，它会先问你学习数据想存放在哪个文件夹**（默认 `~/Documents/Folo`），之后不再询问。想换位置：`node ~/.folo/app/bin/folo.js setup <新文件夹>`。
 
+接着它会问一次要不要两个可选功能：[视频讲解](#视频讲解可选)和[语音输入](#语音输入可选)。选了的话，它先把要执行的每条命令、下载多大、有什么会离开你的电脑列出来，你确认之后才安装（macOS；其他系统会告诉你步骤）。以后也可以随时让它装（比如说「帮我装语音输入」）；`node ~/.folo/app/bin/folo.js extras` 可以查看装好了哪些。
+
 - **升级**：重新运行一次同样的 `install` 命令。学习数据不会受影响。
 - **换安装位置**：设置环境变量 `FOLO_HOME`。
 
@@ -212,7 +214,7 @@ node ~/.folo/app/bin/folo.js where     # 查看学习数据存放在哪里
 
 如果电脑上装了本地 Whisper，学习助手和题目侧边栏的输入框里会多出一个麦克风按钮：点一下开始说话，再点一下结束，文字会填进输入框，检查后再发送（按 Esc 取消录音）。录音时输入框里会显示随音量起伏的声波。没有装的话，界面和原来完全一样。
 
-音频只在本机处理，不上传；转写完临时文件立即删除。随学不会替你下载任何东西，所以需要**命令行工具和模型都已经在电脑上**才会启用。
+音频只在本机处理，不上传；转写完临时文件立即删除。随学程序本身不会替你下载任何东西，所以需要**命令行工具和模型都已经在电脑上**才会启用。第一次使用时 AI 老师会问你要不要装，你确认后它按下面的步骤帮你装好；也可以自己装。
 
 ### 启用步骤（macOS，推荐 whisper.cpp）
 
@@ -335,7 +337,8 @@ topics/<主题>/
 | `server/agents.js` | 后台能用的 AI 工具（Claude Code、Codex）：怎么启动、怎么限制、怎么认出各种错误 |
 | `server/demo-agent.js` `demo-bank.js` `demo-lesson.js` | 演示模式的模拟 Agent、题库和讲义（`demo-bank-en.js`、`demo-lesson-en.js` 是英文界面用的内容） |
 | `web/` | 浏览器界面（原生 JS，无构建）；`i18n.js` 是英文界面的字典 |
-| `bin/folo.js` | 命令行：`install`、`init`、`setup`、`where`、`open`、`voice`、`demo`、`serve`、`stop` |
+| `server/extras.js` | 可选功能（视频讲解、语音输入）的状态和在这台电脑上的安装步骤 |
+| `bin/folo.js` | 命令行：`install`、`init`、`setup`、`where`、`open`、`voice`、`extras`、`demo`、`serve`、`stop` |
 | `templates/` | `init` 时写入工作区的 `/learn` 技能和说明 |
 | `tests/` | `npm test`；后台运行的测试用 `tests/fixtures/` 里的假 `claude` 和假 `codex`，不会启动真的 |
 | `docs/logo/` | 标志源文件 |

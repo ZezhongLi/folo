@@ -17,7 +17,7 @@ labels: bug
 
 - OS:
 - Node (`node -v`):
-- Claude Code (`claude --version`):
+- AI tool and version (`claude --version`, `codex --version`, ...):
 - How you run Folo (global `/learn`, `init` folder, or demo):
 
 **Logs / 日志**

@@ -157,7 +157,7 @@ export function createHttpServer(app, opts = {}) {
         const ac = new AbortController();
         res.on('close', () => { if (!res.writableEnded) ac.abort(); });
         try {
-          const out = await callLocal(app, body.tool, body.args || {}, { signal: ac.signal, agentId: body.agentId || 'http' });
+          const out = await callLocal(app, body.tool, body.args || {}, { signal: ac.signal, agentId: body.agentId || 'http', agentName: typeof body.agentName === 'string' ? body.agentName : '' });
           if (!res.destroyed) json(res, 200, { ok: true, result: out });
         } catch (e) { if (!res.destroyed) json(res, 200, { ok: false, error: e.message }); }
         return;

@@ -4,7 +4,7 @@ import { ALL_TOOLS } from './tools.js';
 
 const INSTRUCTIONS = 'Folo (随学): a local study system. The learner works in a browser; you generate questions, explain and grade. Call get_context first, then loop on wait_for_event and follow payload.instructions of each event.';
 
-export function startMcp({ callTool, onClose, input = process.stdin, output = process.stdout }) {
+export function startMcp({ callTool, onClose, onClient, input = process.stdin, output = process.stdout }) {
   const send = msg => output.write(JSON.stringify(msg) + '\n');
   const inflight = new Map(); // request id → AbortController
   const rl = readline.createInterface({ input, crlfDelay: Infinity });
@@ -19,6 +19,7 @@ export function startMcp({ callTool, onClose, input = process.stdin, output = pr
     const fail = (code, message) => id !== undefined && send({ jsonrpc: '2.0', id, error: { code, message } });
     try {
       if (method === 'initialize') {
+        onClient?.(params?.clientInfo?.name);   // 是哪个 AI 工具连上来了
         return reply({ protocolVersion: params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'folo', version: '0.1.0' }, instructions: INSTRUCTIONS });
       }
       if (method === 'ping') return reply({});

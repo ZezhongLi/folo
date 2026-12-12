@@ -1,11 +1,11 @@
 // 核心：浏览器动作、Agent 工具、事件队列、状态快照。
 // HTTP 层和 MCP 层都只是把请求转到这里。
-// 这个文件不直接依赖 Node：文件系统、后台 Claude、语音检测、资料读取、视频渲染都由 core.js 传进来。
+// 这个文件不直接依赖 Node：文件系统、后台运行、语音检测、资料读取、视频渲染都由 core.js 传进来。
 import path from 'node:path';
 import { Store } from './store.js';
 import { exportBundle, importBundle } from './bundle.js';
 import * as E from './engine.js';
-import { localDate, nowIso, slugify, addDays, diffDays, isBg } from './util.js';
+import { localDate, nowIso, slugify, addDays, diffDays, isBg, agentName } from './util.js';
 import { normalizeLesson, lessonLength, SECTION_ORDER } from './lesson.js';
 
 const BUSY_GRACE_MS = 150_000; // Agent 最后一次调用工具后，多久内仍视为"处理中"
@@ -51,6 +51,8 @@ export class App {
     this.listeners = new Set();
     this.waiters = [];
     this.lastSeen = 0;      // 终端会话（或命令行 Agent）最后一次调用工具的时间
+    this.names = {};        // 每个 agentId 是哪个 AI 工具（显示用）
+    this.lastAgent = null;  // 最后一次调用工具的终端会话
     this.seen = {};         // 每个 agentId 最后一次调用工具的时间
     this.seq = 0;
     this.url = '';
@@ -64,7 +66,7 @@ export class App {
       if (s !== this._status) { this._status = s; this.changed(); }
     }, 3000);
     this._ticker.unref?.();
-    this.bg = opts.demo || !opts.Background || isBg(globalThis.process?.env?.FOLO_AGENT_ID) ? null : new opts.Background(this);   // 后台 Claude 的看管者（设置里关着时什么也不做）
+    this.bg = opts.demo || !opts.Background || isBg(globalThis.process?.env?.FOLO_AGENT_ID) ? null : new opts.Background(this);   // 后台运行的看管者（设置里关着时什么也不做）
     // 资料（学习者自己的 PDF、笔记、代码库）。没有传 Sources 时，相关动作和工具一律拒绝。
     this.sources = opts.Sources ? new opts.Sources(this, opts.sourcesOpts) : null;
     if (this.sources && !isBg(globalThis.process?.env?.FOLO_AGENT_ID) && !opts.noResume) this.sources.resume();
@@ -76,7 +78,7 @@ export class App {
   exportData() { return exportBundle(this.store); }
   importData(bundle, limits) {
     // Claude 正在处理的请求指向现有的数据，这时候换掉主题会让它写到一半
-    if (this.events.some(e => e.status === 'pending' || e.status === 'processing')) throw new Error('Claude 正在处理请求，等它完成后再导入。');
+    if (this.events.some(e => e.status === 'pending' || e.status === 'processing')) throw new Error('AI 老师正在处理请求，等它完成后再导入。');
     const result = importBundle(this.store, bundle, limits);
     this.changed();
     return result;
@@ -98,13 +100,16 @@ export class App {
   // ------------------------------------------------------------------
   // Agent 在线状态与事件队列
   // ------------------------------------------------------------------
-  touch(agentId = 'agent') {
+  /** name：这个 AI 工具自己报的名字（MCP 的 clientInfo，或命令行从环境里认出来的），只用来显示。 */
+  touch(agentId = 'agent', name = '') {
     this.seen[agentId] = Date.now();
     if (isBg(agentId)) return;
+    this.lastAgent = agentId;
+    if (name) this.names[agentId] = agentName(name);
     this.lastSeen = Date.now();
     this.yieldBackground('terminal');   // 终端会话一出现，后台进程就让路
   }
-  /** online / busy / offline；开了后台 Claude 且没有终端会话时还可能是 standby（待命：有请求时自动启动）。 */
+  /** online / busy / offline；开了后台运行 且没有终端会话时还可能是 standby（待命：有请求时自动启动）。 */
   agentStatus() {
     if (this.waiters.some(w => !isBg(w.agentId))) return 'online';
     if (Date.now() - this.lastSeen < BUSY_GRACE_MS) return 'busy';
@@ -114,6 +119,14 @@ export class App {
   agentKind() {
     if (this.waiters.some(w => !isBg(w.agentId)) || Date.now() - this.lastSeen < BUSY_GRACE_MS) return 'terminal';
     return this.bg?.run ? 'background' : null;
+  }
+  /** 现在在线或在忙的是哪个 AI 工具（Claude Code、Codex…）。不知道就是 null。 */
+  agentLabel() {
+    const kind = this.agentKind();
+    if (kind === 'background') return this.bg.run.agent.label;
+    if (kind !== 'terminal') return null;
+    const w = this.waiters.find(x => !isBg(x.agentId));
+    return this.names[w ? w.agentId : this.lastAgent] || null;
   }
   /** 有没有终端会话在场：正在等事件、刚调用过工具，或者手上还拿着一个事件在处理。 */
   terminalAttached() {
@@ -133,7 +146,7 @@ export class App {
     if (held.length) this.saveEvents();
     return held;
   }
-  /** 终端会话拿着事件却很久没有动静（多半是被强行关掉了）：放回队列。只在开了后台 Claude 时做。 */
+  /** 终端会话拿着事件却很久没有动静（多半是被强行关掉了）：放回队列。只在开了后台运行 时做。 */
   requeueStale(ms) {
     let n = 0;
     for (const e of this.events) if (e.status === 'processing' && !isBg(e.agentId) && Date.now() - (this.seen[e.agentId] || 0) > ms && Date.now() - Date.parse(e.startedAt) > ms) { e.status = 'pending'; n++; }
@@ -168,7 +181,7 @@ export class App {
   }
   /** 会让 Claude 干活的动作，在动任何数据之前先调用：队列满了就拒绝，不再往里加。 */
   needRoom(ignore) {
-    if (!this.hasRoom(ignore)) throw new Error('排队的请求太多了，等 Claude 处理完一些再试。');
+    if (!this.hasRoom(ignore)) throw new Error('排队的请求太多了，等 AI 老师处理完一些再试。');
   }
   /** 太长的输入直接拒绝（不悄悄截断，免得学习者以为整段都发出去了）。 */
   bounded(text, max = this.limits.message) {
@@ -255,6 +268,7 @@ export class App {
     if (n) this.saveEvents();
     if (!isBg(agentId)) this.lastSeen = 0;
     delete this.seen[agentId];
+    delete this.names[agentId];
     this.changed();
   }
   finishEvent(e, ok, error) {
@@ -623,16 +637,23 @@ export class App {
     this.changed();
     return { perSession: plan.perSession };
   }
-  /** 开关"后台 Claude"。关掉时，正在跑的后台进程做完手上的事件就退出。 */
-  setBackground({ enabled } = {}) {
-    const cfg = this.store.config();
-    this.store.saveConfig({ ...cfg, background: { ...(cfg.background || {}), enabled: !!enabled } });
+  /** 后台运行的设置：开关、用哪个 AI 工具、用什么模型（空 = 默认）。关掉或换了时，正在跑的后台进程做完手上的事件就退出。 */
+  setBackground({ enabled, agent, model } = {}) {
+    const cfg = this.store.config(), next = { ...(cfg.background || {}) };
+    if (enabled !== undefined) next.enabled = !!enabled;
+    if (this.bg && (agent !== undefined || model !== undefined)) {
+      const set = this.bg.choose(next, { agent, model });
+      if (!set) throw new Error('不认识这个 AI 工具或模型名');
+      Object.assign(next, set);
+    }
+    this.store.saveConfig({ ...cfg, background: next });
     this.bg?.reset();
-    if (!enabled) this.yieldBackground('disabled');
+    if (!next.enabled) this.yieldBackground('disabled');
+    else if (this.bg?.run && this.bg.switched(this.bg.run)) this.yieldBackground('switched');
     this.changed();
-    return { enabled: !!enabled };
+    return { enabled: !!next.enabled };
   }
-  /** 后台 Claude 上次没成功、正在等着重试：现在就再试一次。 */
+  /** 后台运行上次没成功、正在等着重试：现在就再试一次。 */
   retryBackground() { this.bg?.reset(); return { ok: true }; }
   updateTopic({ language, explainLanguage } = {}) {
     const tid = this.needTopic();
@@ -755,7 +776,7 @@ export class App {
       return { setId: id };
     }
     const c = this.ctx(tid);
-    if (!c.syllabus || !E.flattenPoints(c.syllabus).length) throw new Error('还没有知识点树，请先在右侧和 Claude 完成规划。');
+    if (!c.syllabus || !E.flattenPoints(c.syllabus).length) throw new Error('还没有知识点树，请先在右侧和 AI 老师完成规划。');
     const placement = mode === 'placement';
     const count = placement ? Math.max(5, Math.min(20, Math.round(Number(cfg.count) || 10))) : Math.max(1, Math.min(50, Math.round(Number(cfg.count) || 10)));
     // 摸底测试只用客观题（立刻能判分），做完再统一看结果
@@ -1022,7 +1043,7 @@ export class App {
     const pt = E.flattenPoints(c.syllabus).find(p => p.id === kpId);
     if (!pt) throw new Error(`知识点不存在：${show(kpId)}`);
     const lesson = this.store.readLesson(tid, kpId);
-    if (!lesson) throw new Error('先让 Claude 写好这份讲义，再生成视频。');
+    if (!lesson) throw new Error('先让 AI 老师写好这份讲义，再生成视频。');
     const v = this.videoInfo();
     if (!v?.available) throw new Error('本机没有装 Manim，不能生成视频。');
     const st = this.store.readVideoState(tid);
@@ -1106,7 +1127,7 @@ export class App {
     };
     if (!v?.available) return giveUp('本机没有装 Manim，不能生成视频。', 'Manim is not installed on this computer.');
     // 场景代码是 Python。没有沙盒的系统上只让终端会话渲染（它本来就能运行代码）；后台进程不行。
-    if (!v.sandbox && isBg(agentId)) return giveUp('这台电脑上没有沙盒，后台 Claude 不能渲染视频。在终端里运行 /learn 后再试。', 'Rendering needs a sandbox that this system does not have; only a terminal /learn session may render here.');
+    if (!v.sandbox && isBg(agentId)) return giveUp('这台电脑上没有沙盒，后台运行时不能渲染视频。在终端里运行 /learn 后再试。', 'Rendering needs a sandbox that this system does not have; only a terminal /learn session may render here.');
     const L = this.opts.video.limits;
     const title = clip(String(args.title || '').replace(/\s+/g, ' ').trim(), 120);
     const errors = this.opts.video.check(args.code, { tex: !!v.tex });
@@ -1255,7 +1276,7 @@ export class App {
   toolAddSource({ path: p, title } = {}, ctx = {}) {
     if (isBg(ctx.agentId)) throw new Error('add_source is only available in a terminal session');
     const tid = this.needTopic();
-    const it = this.needSources().add(tid, { path: p, title, proposed: true, by: 'Claude' });
+    const it = this.needSources().add(tid, { path: p, title, proposed: true, by: 'agent' });
     this.changed();
     return { proposed: it.id, status: 'proposed', next: 'The learner must confirm it on the Sources page before it is read. Tell them in one line; do not wait for it.' };
   }
@@ -1598,8 +1619,8 @@ export class App {
     const status = this.agentStatus();
     const base = {
       rev: this.rev, today: localDate(), url: this.url,
-      agent: { status, kind: this.agentKind(), demo: !!this.opts.demo, queued: live.filter(e => e.status === 'pending').length,
-        task: status === 'offline' || status === 'standby' ? '' : (proc?.progress || (proc ? TASK_LABEL[proc.type] || '处理中' : this.bg?.run && !this.bg.run.connected ? '正在启动后台 Claude' : '')),
+      agent: { status, kind: this.agentKind(), name: this.agentLabel(), demo: !!this.opts.demo, queued: live.filter(e => e.status === 'pending').length,
+        task: status === 'offline' || status === 'standby' ? '' : (proc?.progress || (proc ? TASK_LABEL[proc.type] || '处理中' : this.bg?.run && !this.bg.run.connected ? `正在启动 ${this.bg.run.agent.label}` : '')),
         background: this.bg ? this.bg.info() : { enabled: false, running: false, starting: false, error: null, retryInSec: 0 } },
       workspace: { path: this.store.root, topics, current: tid, uiLanguage: this.store.config().uiLanguage || 'zh' },
       voice: (v => ({ available: !!v.available, engine: v.engine || null }))(this.opts.detectVoice ? this.opts.detectVoice() : {}),

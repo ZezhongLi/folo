@@ -281,7 +281,7 @@ function applyState(s) {
   const prevKey = prev ? ctxKey() : null, prevLen = prev ? threadOf(prevKey).length : 0;
   D = s;
   if (!U.lang) U.lang = s.workspace?.uiLanguage === 'en' || (!s.topic && !/^zh/i.test(navigator.language || 'zh')) ? 'en' : 'zh';
-  // 屏幕上用的语言和服务记下的不一样（比如新账号、浏览器是英文）：告诉服务一次，Claude 提到页面和按钮时才会用屏幕上的名字
+  // 屏幕上用的语言和服务记下的不一样（比如新账号、浏览器是英文）：告诉服务一次，AI 老师提到页面和按钮时才会用屏幕上的名字
   if (!U.langSynced && s.workspace && U.lang !== (s.workspace.uiLanguage === 'en' ? 'en' : 'zh')) { U.langSynced = true; act('setUiLanguage', { language: U.lang }); }
   KP = Object.create(null);   // 没有原型：知识点 id 叫 __proto__ 也只是一个普通的键
   for (const c of s.syllabus?.chapters || []) for (const p of c.points) KP[p.id] = { ...p, chapter: c.title };
@@ -291,7 +291,7 @@ function applyState(s) {
   if (prev?.topic && s.topic && prev.topic.id === s.topic.id) {
     const pa = prev.assistant?.length || 0, na = s.assistant?.length || 0;
     const seeing = ctxKey() === 'assistant' && (narrow() ? U.drawer : U.panel);
-    if (na > pa && s.assistant[na - 1].role === 'agent' && !seeing) { U.unread = true; toast('Claude 在学习助手里给你发了消息', 'spark'); }
+    if (na > pa && s.assistant[na - 1].role === 'agent' && !seeing) { U.unread = true; toast('AI 老师在学习助手里给你发了消息', 'spark'); }
     if (prev.syllabus?.status !== 'draft' && s.syllabus?.status === 'draft' && U.view !== 'kps' && s.topic.placement !== 'pending') toast('知识点树草稿已生成，去「知识点」页确认', 'kps');
     if (prev.plan?.status !== 'draft' && s.plan?.status === 'draft' && U.view !== 'plan') toast('学习计划草稿已生成，去「计划」页确认', 'plan');
     const ps = prev.set, ns = s.set;
@@ -388,10 +388,12 @@ function startSet(cfg) {
 }
 
 // ---------- render: top & nav ----------
+/** 现在连着的是哪个 AI 工具（AI 老师 Code、Codex…）；它没报名字时就叫 AI 老师。 */
+const agentName = () => D.agent.name || 'AI 老师';
 function renderTop() {
   const st = D.agent.status;
   const bgRun = D.agent.kind === 'background';
-  const label = st === 'offline' ? 'Claude 离线' : st === 'standby' ? 'Claude 待命' : st === 'busy' ? (D.agent.task || '处理中') : 'Claude 在线';
+  const label = st === 'offline' ? 'AI 老师离线' : st === 'standby' ? 'AI 老师待命' : st === 'busy' ? (D.agent.task || '处理中') : 'AI 老师在线';
   const t = D.stats;
   return `<header class="top">
     <div class="brand"><div class="logo">${LOGO}</div><span class="bt">随学</span></div>
@@ -420,21 +422,23 @@ function mePop() {
 function agentPop() {
   const st = D.agent.status;
   const desc = {
-    online: 'Claude 正在等待你的操作。生成题目、提问都会立刻被处理。',
-    busy: 'Claude 正在处理：' + esc(D.agent.task || '上一个请求'),
-    offline: 'Claude 现在没有在监听。客观题作答、看讲解、错题重练都可以照常使用；出题、提问、简答判分会先排队，Claude 上线后自动处理。',
-    standby: '现在没有终端会话。你在页面上出题、提问时，随学会在后台启动 Claude 来处理，第一次响应要多等几秒。',
+    online: 'AI 老师正在等待你的操作。生成题目、提问都会立刻被处理。',
+    busy: 'AI 老师正在处理：' + esc(D.agent.task || '上一个请求'),
+    offline: 'AI 老师现在没有在监听。客观题作答、看讲解、错题重练都可以照常使用；出题、提问、简答判分会先排队，AI 老师上线后自动处理。',
+    standby: '现在没有终端会话。你在页面上出题、提问时，随学会在后台启动 AI 老师来处理，第一次响应要多等几秒。',
   }[st];
   const bg = D.agent.background || {}, bgRun = D.agent.kind === 'background';
   const wait = s => ((s = num(s)) >= 90 ? `${Math.round(s / 60)} 分钟后自动重试` : `${s} 秒后自动重试`);
   return `<div class="popover" style="right:0">
-    <div class="row" style="margin-bottom:6px"><span class="sdot ${esc(st)}"></span><b>${st === 'offline' ? '离线' : st === 'standby' ? '待命' : st === 'busy' ? '处理中' : '在线'}</b><span class="faint" style="margin-left:auto;font-size:12px">${D.agent.demo ? '演示模式 · 模拟 Agent' : bgRun ? 'Claude Code · 后台运行' : st === 'online' || st === 'busy' ? 'Claude Code · 终端会话' : 'Claude Code'}</span></div>
-    <div class="muted" style="font-size:12.5px;line-height:1.6">${bgRun && st === 'online' ? 'Claude 正在后台运行，等待你的操作。空闲几分钟后会自动退出，有新的请求时再启动。' : desc}</div>
+    <div class="row" style="margin-bottom:6px"><span class="sdot ${esc(st)}"></span><b>${st === 'offline' ? '离线' : st === 'standby' ? '待命' : st === 'busy' ? '处理中' : '在线'}</b><span class="faint" style="margin-left:auto;font-size:12px">${D.agent.demo ? '演示模式 · 模拟 Agent' : bgRun ? `${esc(agentName())} · 后台运行` : st === 'online' || st === 'busy' ? `${esc(agentName())} · 终端会话` : ''}</span></div>
+    <div class="muted" style="font-size:12.5px;line-height:1.6">${bgRun && st === 'online' ? 'AI 老师正在后台运行，等待你的操作。空闲几分钟后会自动退出，有新的请求时再启动。' : desc}</div>
     ${bg.error ? `<div class="bgerr">${ic('flag')}<div class="grow"><div>${esc(bg.error.message)}</div><div class="faint">${bg.retryInSec ? wait(bg.retryInSec) : ''}</div></div><button class="btn sm" data-a="bgretry">现在重试</button></div>` : ''}
-    ${st === 'offline' ? `<div class="notecard" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${ic('terminal')}<span>在这个文件夹里打开 Claude Code，输入</span><code>/learn</code></div>` : ''}
+    ${st === 'offline' ? `<div class="notecard" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${ic('terminal')}<span>在终端里打开你的 AI 工具，输入</span><code>/learn</code><span>，或者说「开始学习」</span></div>` : ''}
     ${D.agent.queued ? `<div class="faint" style="font-size:12px;margin-top:8px">${num(D.agent.queued)} 个请求在排队</div>` : ''}
     ${D.agent.demo ? '' : `<div class="divider" style="margin:12px 0 10px"></div>
-    <div class="bgrow"><div class="grow"><b>后台 Claude</b><div class="faint">没有终端会话时，自动在后台启动 Claude Code 处理请求。用的是你的 Claude 订阅，不用 API Key。</div></div><button class="switch ${bg.enabled ? 'on' : ''}" data-a="bgtoggle" role="switch" aria-checked="${!!bg.enabled}" title="后台 Claude"><i></i></button></div>`}
+    <div class="bgrow"><div class="grow"><b>后台运行</b><div class="faint">没有终端会话时，自动在后台启动 AI 工具来处理请求。用的是它自己的订阅登录，不用 API Key。</div></div><button class="switch ${bg.enabled ? 'on' : ''}" data-a="bgtoggle" role="switch" aria-checked="${!!bg.enabled}" title="后台运行"><i></i></button></div>
+    ${bg.enabled && bg.agents ? `<div class="bgset"><span>AI 工具</span><div class="seg">${bg.agents.map(x => `<button class="${x.id === bg.agent ? 'on' : ''}" data-a="bgagent" data-v="${esc(x.id)}" ${x.installed ? '' : 'disabled title="这台电脑上没有安装"'}>${esc(x.label)}</button>`).join('')}</div></div>
+    <div class="bgset"><label for="bgModel">模型</label><input id="bgModel" value="${esc(U.bgModel ?? bg.model)}" placeholder="默认" maxlength="100" spellcheck="false" autocomplete="off"></div>` : ''}`}
     <div class="divider" style="margin:12px 0 8px"></div>
     <div class="faint" style="font-size:11.5px">学习文件夹</div><div class="mono" style="font-size:11.5px;word-break:break-all">${esc(D.workspace.path)}</div>
   </div>`;
@@ -481,11 +485,11 @@ function topicForm(inModal) {
     <label>学习节奏</label>
     <div class="modes startmodes">
       <button class="mode ${(U.nt.pace || 'self') === 'self' ? 'on' : ''}" data-a="ntpace" data-v="self"><div class="t">自定进度</div><div class="d">不设日期，按知识点顺序想学就学</div></button>
-      <button class="mode ${U.nt.pace === 'scheduled' ? 'on' : ''}" data-a="ntpace" data-v="scheduled"><div class="t">按日程</div><div class="d">Claude 把知识点排进日历，每天有任务</div></button>
+      <button class="mode ${U.nt.pace === 'scheduled' ? 'on' : ''}" data-a="ntpace" data-v="scheduled"><div class="t">按日程</div><div class="d">AI 老师把知识点排进日历，每天有任务</div></button>
     </div>
     <label>怎么开始</label>
     <div class="modes startmodes ${D?.features?.sources ? 'three' : ''}">
-      <button class="mode ${U.nt.placement || U.nt.fromSources ? '' : 'on'}" data-a="ntmode" data-v="ask"><div class="t">回答几个问题</div><div class="d">告诉 Claude 你的基础和目标，马上开始</div></button>
+      <button class="mode ${U.nt.placement || U.nt.fromSources ? '' : 'on'}" data-a="ntmode" data-v="ask"><div class="t">回答几个问题</div><div class="d">告诉 AI 老师你的基础和目标，马上开始</div></button>
       <button class="mode ${U.nt.placement ? 'on' : ''}" data-a="ntmode" data-v="quiz"><div class="t">先做摸底测试</div><div class="d">约 10 道题，按你的实际水平推荐知识点和计划</div></button>
       ${D?.features?.sources ? `<button class="mode ${U.nt.fromSources ? 'on' : ''}" data-a="ntmode" data-v="sources"><div class="t">从我的资料开始</div><div class="d">教材 PDF、笔记或代码库：讲义和题目都依据它，并标出原文出处</div></button>` : ''}
     </div>
@@ -506,8 +510,8 @@ function renderWelcome() {
   return `<div class="welcome fade-in">
     <div class="logo" style="width:44px;height:44px;border-radius:13px;margin-bottom:18px">${LOGO}</div>
     <h1 class="h1" style="font-size:26px">欢迎使用随学</h1>
-    <p class="muted" style="margin:8px 0 6px;font-size:14.5px">告诉我你想学什么。Claude 会先问你几个问题，然后生成知识点树和学习计划，由你确认后开始出题。</p>
-    ${offline() ? `<div class="banner draft" style="margin-top:14px">${ic('terminal')}<div class="grow">Claude 现在不在线。你可以先新建主题，然后在这个文件夹里打开 Claude Code 输入 <code>/learn</code>。</div></div>` : ''}
+    <p class="muted" style="margin:8px 0 6px;font-size:14.5px">告诉我你想学什么。AI 老师会先问你几个问题，然后生成知识点树和学习计划，由你确认后开始出题。</p>
+    ${offline() ? `<div class="banner draft" style="margin-top:14px">${ic('terminal')}<div class="grow">AI 老师现在不在线。你可以先新建主题，然后在终端里打开你的 AI 工具，输入 <code>/learn</code>。</div></div>` : ''}
     <div class="card" style="margin-top:16px;padding:8px 24px 24px">${topicForm(false)}</div>
     ${archivedList(false)}
   </div>`;
@@ -521,11 +525,11 @@ function onboarding() {
   if (D.topic.placement === 'pending') return placementCard();
   const step = (n, done, t, d, btn) => `<div class="step ${done ? 'done' : cur === n ? 'cur' : ''}"><div class="no">${done ? ic('check') : n}</div><div style="flex:1;min-width:0"><div class="t">${t}</div><div class="d">${d}</div></div>${!done && cur === n ? btn : ''}</div>`;
   return `<section class="card" style="margin-top:20px">
-    <div class="h2">${ic('spark')} 开始之前：和 Claude 一起制定计划</div>
+    <div class="h2">${ic('spark')} 开始之前：和 AI 老师一起制定计划</div>
     <div class="steps">
-      ${step(1, s1, '回答 Claude 的几个问题', '基础、目标、想多少天学完或每天做多少题。在右侧的学习助手里回答。', `<button class="btn primary sm" data-a="openchat">去回答</button>`)}
-      ${step(2, s2, '确认知识点树', syl ? `Claude 生成了 ${Object.keys(KP).length} 个知识点，看看有没有要增删的。` : 'Claude 会根据你的回答生成知识点树。', `<button class="btn primary sm" data-a="nav" data-v="kps">去确认</button>`)}
-      ${step(3, s3, '确认学习计划', plan ? (plan.steps ? `路径草稿：共 ${num(plan.steps.length)} 站，没有日期。` : `计划草稿：${num(plan.days)} 天，每天 ${num(plan.dailyCount)} 题。`) : '确认知识点树之后，Claude 会排出每天的安排。', plan ? `<button class="btn primary sm" data-a="nav" data-v="plan">去确认</button>` : `<span class="faint" style="font-size:12.5px">${pendingFor('assistant') && !offline() ? 'Claude 正在准备…' : '等待 Claude'}</span>`)}
+      ${step(1, s1, '回答 AI 老师的几个问题', '基础、目标、想多少天学完或每天做多少题。在右侧的学习助手里回答。', `<button class="btn primary sm" data-a="openchat">去回答</button>`)}
+      ${step(2, s2, '确认知识点树', syl ? `AI 老师生成了 ${Object.keys(KP).length} 个知识点，看看有没有要增删的。` : 'AI 老师会根据你的回答生成知识点树。', `<button class="btn primary sm" data-a="nav" data-v="kps">去确认</button>`)}
+      ${step(3, s3, '确认学习计划', plan ? (plan.steps ? `路径草稿：共 ${num(plan.steps.length)} 站，没有日期。` : `计划草稿：${num(plan.days)} 天，每天 ${num(plan.dailyCount)} 题。`) : '确认知识点树之后，AI 老师会排出每天的安排。', plan ? `<button class="btn primary sm" data-a="nav" data-v="plan">去确认</button>` : `<span class="faint" style="font-size:12.5px">${pendingFor('assistant') && !offline() ? 'AI 老师正在准备…' : '等待 AI 老师'}</span>`)}
     </div>
   </section>`;
 }
@@ -534,15 +538,15 @@ function placementCard() {
   const syl = D.syllabus, replied = (D.assistant || []).some(m => m.role === 'user');
   const active = D.activeSetId && D.sets.find(x => x.id === D.activeSetId);
   const row = (n, cls, t, d, btn) => `<div class="step ${cls}"><div class="no">${cls === 'done' ? ic('check') : n}</div><div style="flex:1;min-width:0"><div class="t">${t}</div><div class="d">${d}</div></div>${btn || ''}</div>`;
-  const quizBtn = !syl ? `<span class="faint" style="font-size:12.5px">${offline() ? '等待 Claude' : 'Claude 正在准备…'}</span>`
+  const quizBtn = !syl ? `<span class="faint" style="font-size:12.5px">${offline() ? '等待 AI 老师' : 'AI 老师正在准备…'}</span>`
     : active ? `<button class="btn primary sm" data-a="resume">继续测试</button>`
     : `<button class="btn primary sm" data-a="startplacement">开始摸底测试</button>`;
   return `<section class="card" style="margin-top:20px">
     <div class="h2">${ic('target')} 先做摸底测试，再定学什么</div>
     <div class="steps">
-      ${row(1, replied ? 'done' : '', '告诉 Claude 你的目标和节奏', '学习目标、想多少天学完或每天做多少题。在右侧的学习助手里回答，可以和测试同时进行。', replied ? '' : `<button class="btn sm" data-a="openchat">去回答</button>`)}
+      ${row(1, replied ? 'done' : '', '告诉 AI 老师你的目标和节奏', '学习目标、想多少天学完或每天做多少题。在右侧的学习助手里回答，可以和测试同时进行。', replied ? '' : `<button class="btn sm" data-a="openchat">去回答</button>`)}
       ${row(2, 'cur', '做摸底测试', '约 10 道客观题，由易到难。不会的直接选"我不会"，比猜更准。做完统一看结果。', quizBtn)}
-      ${row(3, '', '确认 Claude 推荐的知识点树和计划', 'Claude 会根据测试结果去掉你已经会的、补上缺的，再排出计划。')}
+      ${row(3, '', '确认 AI 老师推荐的知识点树和计划', 'AI 老师会根据测试结果去掉你已经会的、补上缺的，再排出计划。')}
     </div>
     <div style="margin-top:6px"><button class="btn sm ghost" data-a="skipplacement">跳过测试，直接规划</button></div>
   </section>`;
@@ -604,7 +608,7 @@ function renderToday() {
           ${active ? `<button class="btn primary lg" data-a="resume">${ic('arrow')} 继续进行中的练习</button>`
             : learnTodo().length ? `<button class="btn primary lg" data-a="learnfirst">${ic('learn')} 先学再练 · ${learnTodo().length} 个新知识点</button><button class="btn lg" data-a="starttoday">${ic('bolt')} 直接练 · ${todayCount()} 题</button>`
             : `<button class="btn primary lg" data-a="starttoday">${ic('bolt')} ${self ? '学下一站' : '开始今日练习'} · ${todayCount()} 题</button>`}
-          <span class="faint" style="font-size:12.5px">${offline() ? 'Claude 离线：请求会排队，上线后开始出题' : active ? '' : '题目分批生成，第一批出来就能开始作答'}</span>
+          <span class="faint" style="font-size:12.5px">${offline() ? 'AI 老师离线：请求会排队，上线后开始出题' : active ? '' : '题目分批生成，第一批出来就能开始作答'}</span>
         </div>
         ${!active && overduePoints().length ? `<div class="row" style="gap:8px;font-size:12.5px;color:var(--warn)">${ic('refresh')}<span>今日练习会先补上之前落下的 ${overduePoints().length} 个知识点</span><button class="btn sm ghost" data-a="nav" data-v="plan">看计划</button></div>` : ''}
         <div class="row" style="flex-wrap:wrap;gap:8px">${langChips()}${D.plan || D.topic.pace ? paceChip() : ''}${self && D.plan ? `<span class="persess"><span>一次学</span><span class="seg">${[1, 2, 3].map(n => `<button class="${(D.plan.perSession || 2) === n ? 'on' : ''}" data-a="persession" data-v="${n}">${n}</button>`).join('')}</span><span>个新知识点</span></span>` : ''}</div>
@@ -617,8 +621,8 @@ function renderToday() {
         <div style="margin-top:8px">${weak.length ? weak.map(id => `<div class="kprow"><div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(kpTitle(id))}</div>${mbar(M(id).m, 'var(--warn)')}<div class="faint mono" style="font-size:12px;text-align:right">${pct(M(id).m)}</div><button class="btn sm ghost" data-a="practicekp" data-v="${esc(id)}">练</button></div>`).join('') : '<div class="faint" style="padding:14px 0;font-size:13px">还没有薄弱点。做几组题之后，掌握度低于 60% 的知识点会出现在这里。</div>'}</div>
       </section>
       <section class="card">
-        <div class="h2">${ic('note')} Claude 的笔记</div>
-        ${notes.length ? notes.map(n => `<div class="notecard"><div class="who">${esc(n.at)} · ${esc(kpTitle(n.id))} · ${esc(n.kind)}</div>${fmt(n.text)}</div>`).join('') : '<div class="faint" style="padding:14px 0 4px;font-size:13px">在题目侧边栏追问时，Claude 发现的误区会记在这里，并用来安排之后的题目。</div>'}
+        <div class="h2">${ic('note')} AI 老师的笔记</div>
+        ${notes.length ? notes.map(n => `<div class="notecard"><div class="who">${esc(n.at)} · ${esc(kpTitle(n.id))} · ${esc(n.kind)}</div>${fmt(n.text)}</div>`).join('') : '<div class="faint" style="padding:14px 0 4px;font-size:13px">在题目侧边栏追问时，AI 老师发现的误区会记在这里，并用来安排之后的题目。</div>'}
         <div class="h2" style="margin-top:18px">最近练习${D.sets.length ? `<span style="flex:1"></span><button class="btn sm ghost" data-a="nav" data-v="stats">全部 ${ic('right')}</button>` : ''}</div>
         ${D.sets.length ? D.sets.slice(0, 4).map(h => `<button class="histrow" data-a="openset" data-v="${esc(h.id)}"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.title)} <span class="faint">${esc(h.id.slice(5, 10))}</span></span>${h.status === 'finished' ? `<span class="chip ${h.score >= .8 ? 'ok' : h.score >= .6 ? 'accent' : 'warn'}">${Math.round((h.score || 0) * 100)} 分</span>` : h.status === 'failed' ? '<span class="chip bad">失败</span>' : '<span class="chip accent">进行中</span>'}</button>`).join('') : '<div class="faint" style="padding:10px 0;font-size:13px">还没有练习记录。</div>'}
       </section>
@@ -694,7 +698,7 @@ function allocPreview(n, mode) {
   return [['新知识点', want.new], ['到期复习', want.review], ['薄弱点', want.weak]].filter(x => x[1] > 0);
 }
 function renderSetup() {
-  if (!D.syllabus) return `<div class="page fade-in"><div class="eyebrow">练习</div><h1 class="h1">生成一组新题</h1><div class="card empty" style="margin-top:20px"><div class="big">还没有知识点树</div>先在右侧的学习助手里回答 Claude 的问题，生成知识点树之后就能出题了。<div style="margin-top:14px"><button class="btn primary" data-a="openchat">打开学习助手</button></div></div></div>`;
+  if (!D.syllabus) return `<div class="page fade-in"><div class="eyebrow">练习</div><h1 class="h1">生成一组新题</h1><div class="card empty" style="margin-top:20px"><div class="big">还没有知识点树</div>先在右侧的学习助手里回答 AI 老师的问题，生成知识点树之后就能出题了。<div style="margin-top:14px"><button class="btn primary" data-a="openchat">打开学习助手</button></div></div></div>`;
   const c = U.cfg, t = D.stats;
   const n = c.mode === 'wrong' ? num(t.wrongCount) : num(c.count);
   const modes = [
@@ -737,7 +741,7 @@ function renderSetup() {
       </div>
       <button class="btn primary lg" data-a="generate" ${active || !n || (c.scope === 'pick' && c.mode !== 'wrong' && !c.picks.length) ? 'disabled' : ''}>${c.mode === 'wrong' ? '开始重练' : '生成题目'} <span class="kbd">↵</span></button>
     </div>
-    ${offline() && c.mode !== 'wrong' ? `<p class="faint" style="text-align:center;font-size:12.5px;margin-top:12px">Claude 现在离线：点生成后请求会排队，在 Claude Code 中输入 <code>/learn</code> 后开始出题。错题重练不需要 Claude 在线。</p>` : ''}
+    ${offline() && c.mode !== 'wrong' ? `<p class="faint" style="text-align:center;font-size:12.5px;margin-top:12px">AI 老师现在离线：点生成后请求会排队，在你的 AI 工具里输入 <code>/learn</code> 后开始出题。错题重练不需要 AI 老师在线。</p>` : ''}
   </div>`;
 }
 
@@ -765,7 +769,7 @@ function renderQuestion() {
         `<button class="btn sm ghost" data-a="finish" title="提前结束本组">结束本组</button>`}
     </div>
     ${tl ? `<div class="timebar ${timeState(s, elapsed)}" id="timebar"><i style="width:${num(Math.max(0, 100 - elapsed / s.meta.limitSec * 100))}%"></i></div>` : ''}
-    ${gen ? `<div class="genbar">${ic('spark')}<span style="min-width:0">${offline() ? '<b>等待 Claude 上线后开始出题</b> · 在 Claude Code 中输入 /learn' : `<b>Claude 正在出题 ${num(s.questions.length)}/${num(s.meta.total)}</b> · ${esc((s.meta.allocation || []).map(g => g.label + ' ' + g.count).join(' · '))}`}</span><span class="spacer"></span><div class="bar"><i style="width:${num(s.questions.length / s.meta.total * 100)}%"></i></div></div>` : ''}
+    ${gen ? `<div class="genbar">${ic('spark')}<span style="min-width:0">${offline() ? '<b>等待 AI 老师上线后开始出题</b> · 在你的 AI 工具里输入 /learn' : `<b>AI 老师正在出题 ${num(s.questions.length)}/${num(s.meta.total)}</b> · ${esc((s.meta.allocation || []).map(g => g.label + ' ' + g.count).join(' · '))}`}</span><span class="spacer"></span><div class="bar"><i style="width:${num(s.questions.length / s.meta.total * 100)}%"></i></div></div>` : ''}
     <div class="dots">${Array.from({ length: s.meta.total }, (_, n) => {
       const qq = s.questions[n];
       if (!qq) return `<button class="qd skel" disabled>${n + 1}</button>`;
@@ -774,7 +778,7 @@ function renderQuestion() {
       return `<button class="qd ${cls} ${n === i ? 'cur' : ''}" data-a="go" data-v="${n}">${n + 1}</button>`;
     }).join('')}</div>
   </div></div>`;
-  if (!q) return head + `<div class="page" style="padding-top:8px"><div class="card qskel" style="margin-top:20px"><div class="l skel" style="width:30%"></div><div class="l skel" style="width:80%;height:20px"></div><div class="o skel"></div><div class="o skel"></div><div class="o skel"></div><div class="o skel"></div><p class="faint" style="text-align:center;margin-top:16px">${offline() ? '请求已排队。在 Claude Code 中输入 /learn，Claude 上线后会开始出题。' : 'Claude 正在出第一批题，稍等片刻…'}</p></div></div>`;
+  if (!q) return head + `<div class="page" style="padding-top:8px"><div class="card qskel" style="margin-top:20px"><div class="l skel" style="width:30%"></div><div class="l skel" style="width:80%;height:20px"></div><div class="o skel"></div><div class="o skel"></div><div class="o skel"></div><div class="o skel"></div><p class="faint" style="text-align:center;margin-top:16px">${offline() ? '请求已排队。在你的 AI 工具里输入 /learn，AI 老师上线后会开始出题。' : 'AI 老师正在出第一批题，稍等片刻…'}</p></div></div>`;
   const a = s.answers[q.id];
   const show = shown(a);
   const key = rkey(q);
@@ -799,7 +803,7 @@ function renderQuestion() {
   let result = '';
   if (a) {
     const link = `<button class="linkish" data-a="openpanel">看讲解</button>`;
-    if (a.grading) result = `<div class="result warn pop-in">${ic('spark')} ${offline() ? '已提交 · Claude 上线后判分' : 'Claude 正在按要点判分…'}</div>`;
+    if (a.grading) result = `<div class="result warn pop-in">${ic('spark')} ${offline() ? '已提交 · AI 老师上线后判分' : 'AI 老师正在按要点判分…'}</div>`;
     else if (a.hidden) result = `<div class="result neutral">${ic('check')} 已作答 · 交卷后统一查看对错</div>`;
     else if (q.type === 'short') result = `<div class="result ${a.correct ? 'ok' : 'warn'} pop-in">${ic(a.correct ? 'check' : 'note')} 得分 ${Math.round(a.score * 100)} / 100 <span class="sub">· ${(a.rubricHits || []).filter(Boolean).length}/${num((a.rubricHits || []).length)} 个要点</span>${link}</div>`;
     else result = `<div class="result ${a.correct ? 'ok' : 'bad'} pop-in">${ic(a.correct ? 'check' : 'x')} ${a.correct ? '回答正确' : '正确答案是 ' + esc(arr(q.answer).join(SEP()))} <span class="sub">· 用时 ${num(a.timeSpentSec)} 秒</span>${link}</div>`;
@@ -839,7 +843,7 @@ function renderSummary() {
   const thinking = placement && pendingFor('assistant', ['set.finished']);
   return `<div class="page fade-in">
     <div class="eyebrow">${esc(s.meta.title)} · ${esc(s.meta.id)} · 已完成</div>
-    ${placement ? `<h1 class="h1">摸底测试完成</h1><div class="banner draft" style="margin-top:16px">${ic('spark')}<div class="grow">${thinking ? (offline() ? 'Claude 上线后会根据结果调整知识点树和计划。' : 'Claude 正在根据结果调整知识点树和计划…') : 'Claude 已根据结果给出推荐，请到知识点和计划页确认。'}</div><button class="btn sm" data-a="nav" data-v="kps">知识点</button><button class="btn sm" data-a="nav" data-v="plan">计划</button></div>` : ''}
+    ${placement ? `<h1 class="h1">摸底测试完成</h1><div class="banner draft" style="margin-top:16px">${ic('spark')}<div class="grow">${thinking ? (offline() ? 'AI 老师上线后会根据结果调整知识点树和计划。' : 'AI 老师正在根据结果调整知识点树和计划…') : 'AI 老师已根据结果给出推荐，请到知识点和计划页确认。'}</div><button class="btn sm" data-a="nav" data-v="kps">知识点</button><button class="btn sm" data-a="nav" data-v="plan">计划</button></div>` : ''}
     <h1 class="h1" ${placement ? 'hidden' : ''}>${!answered.length ? '这组没有作答' : score >= .8 ? '很棒，这组掌握得不错！' : score >= .6 ? '不错，还有几个点要巩固' : '这组有点难，把错的弄懂就是收获'}</h1>
     <section class="card sumhero" style="margin-top:20px">
       ${ring(score, 140, 12, color, `<div><div style="font-size:32px;font-weight:700">${Math.round(score * 100)}</div><div class="faint" style="font-size:12px">得分</div></div>`)}
@@ -849,7 +853,7 @@ function renderSummary() {
         <div><div class="v">${wrongs.length}</div><div class="faint">道错题</div></div>
       </div>
     </section>
-    ${grading ? `<div class="banner draft" style="margin-top:16px">${ic('spark')}<div class="grow">还有简答题在等 Claude 判分，判完后分数会自动更新。</div></div>` : ''}
+    ${grading ? `<div class="banner draft" style="margin-top:16px">${ic('spark')}<div class="grow">还有简答题在等 AI 老师判分，判完后分数会自动更新。</div></div>` : ''}
     ${kpIds.length ? `<section class="card" style="margin-top:16px">
       <div class="h2">掌握度变化</div>
       <div style="margin-top:10px">${kpIds.map(id => {
@@ -884,7 +888,7 @@ function renderWrong() {
   const kps = [...new Set(wb.map(w => w.question.kpIds[0]))];
   const list = wb.filter(w => U.wrongFilter === 'all' || w.question.kpIds.includes(U.wrongFilter));
   return `<div class="page fade-in">
-    <div class="row" style="align-items:flex-end;flex-wrap:wrap"><div style="flex:1;min-width:220px"><div class="eyebrow">错题本</div><h1 class="h1">${num(wb.length)} 道错题</h1><p class="muted" style="margin-top:6px">重练时连续答对 2 次自动移出。重练用的是原题，不需要 Claude 在线。</p></div>
+    <div class="row" style="align-items:flex-end;flex-wrap:wrap"><div style="flex:1;min-width:220px"><div class="eyebrow">错题本</div><h1 class="h1">${num(wb.length)} 道错题</h1><p class="muted" style="margin-top:6px">重练时连续答对 2 次自动移出。重练用的是原题，不需要 AI 老师在线。</p></div>
       <button class="btn primary" data-a="redo" ${!wb.length || D.activeSetId ? 'disabled' : ''}>${ic('refresh')} 全部重练</button></div>
     ${wb.length ? `<div class="toggles" style="margin:18px 0 14px"><button class="tog ${U.wrongFilter === 'all' ? 'on' : ''}" data-a="wfilter" data-v="all">全部</button>${kps.map(id => `<button class="tog ${U.wrongFilter === id ? 'on' : ''}" data-a="wfilter" data-v="${esc(id)}">${esc(kpTitle(id))}</button>`).join('')}</div>` : ''}
     ${list.map(w => { const q = w.question; return `<div class="card wcard">
@@ -897,15 +901,15 @@ function renderWrong() {
 }
 function renderKps() {
   const syl = D.syllabus;
-  if (!syl) return `<div class="page fade-in"><div class="eyebrow">知识点</div><h1 class="h1">知识点树</h1><div class="card empty" style="margin-top:20px"><div class="big">还没有知识点树</div>在右侧的学习助手里回答 Claude 的问题，Claude 会为你生成。<div style="margin-top:14px"><button class="btn primary" data-a="openchat">打开学习助手</button></div></div></div>`;
+  if (!syl) return `<div class="page fade-in"><div class="eyebrow">知识点</div><h1 class="h1">知识点树</h1><div class="card empty" style="margin-top:20px"><div class="big">还没有知识点树</div>在右侧的学习助手里回答 AI 老师的问题，AI 老师会为你生成。<div style="margin-top:14px"><button class="btn primary" data-a="openchat">打开学习助手</button></div></div></div>`;
   const all = Object.keys(KP);
   const cnt = { m: 0, l: 0, n: 0 };
   all.forEach(id => { const e = M(id); if (!e.attempts) cnt.n++; else if (e.m >= .8) cnt.m++; else cnt.l++; });
   return `<div class="page fade-in">
     <div class="eyebrow">知识点</div><h1 class="h1">${esc(D.topic.title)} 知识点树</h1>
-    ${syl.status === 'draft' && D.topic.placement === 'pending' ? `<div class="banner draft" style="margin-top:16px">${ic('target')}<div class="grow"><b>这是摸底测试用的完整草稿。</b>做完测试后，Claude 会按你的水平调整它。</div>${D.activeSetId ? `<button class="btn sm primary" data-a="resume">继续测试</button>` : `<button class="btn sm primary" data-a="startplacement">开始摸底测试</button>`}</div>` : ''}
-    ${syl.status === 'draft' && D.topic.placement !== 'pending' ? `<div class="banner draft" style="margin-top:16px">${ic('spark')}<div class="grow"><b>这是 Claude 生成的草稿</b>，共 ${num(syl.chapters.length)} 章 ${all.length} 个知识点。没问题就确认；想增删改，告诉 Claude。</div><button class="btn sm" data-a="askchange" data-v="我想调整知识点树：">告诉 Claude 要改什么</button><button class="btn sm primary" data-a="confirmsyl">确认知识点树</button></div>` : ''}
-    <div class="row" style="margin:12px 0 18px;flex-wrap:wrap"><span class="chip ok">已掌握 ${cnt.m}</span><span class="chip warn">学习中 ${cnt.l}</span><span class="chip">未开始 ${cnt.n}</span><span style="flex:1"></span>${syl.status === 'confirmed' && !U.kpEdit ? `<button class="btn sm ghost" data-a="askchange" data-v="我想调整知识点树：">${ic('spark')} 让 Claude 调整</button>` : ''}<button class="btn sm ${U.kpEdit ? 'primary' : 'ghost'}" data-a="kpedit">${U.kpEdit ? `${ic('check')} 完成` : `${ic('practice')} 编辑`}</button></div>
+    ${syl.status === 'draft' && D.topic.placement === 'pending' ? `<div class="banner draft" style="margin-top:16px">${ic('target')}<div class="grow"><b>这是摸底测试用的完整草稿。</b>做完测试后，AI 老师会按你的水平调整它。</div>${D.activeSetId ? `<button class="btn sm primary" data-a="resume">继续测试</button>` : `<button class="btn sm primary" data-a="startplacement">开始摸底测试</button>`}</div>` : ''}
+    ${syl.status === 'draft' && D.topic.placement !== 'pending' ? `<div class="banner draft" style="margin-top:16px">${ic('spark')}<div class="grow"><b>这是 AI 老师生成的草稿</b>，共 ${num(syl.chapters.length)} 章 ${all.length} 个知识点。没问题就确认；想增删改，告诉 AI 老师。</div><button class="btn sm" data-a="askchange" data-v="我想调整知识点树：">告诉 AI 老师要改什么</button><button class="btn sm primary" data-a="confirmsyl">确认知识点树</button></div>` : ''}
+    <div class="row" style="margin:12px 0 18px;flex-wrap:wrap"><span class="chip ok">已掌握 ${cnt.m}</span><span class="chip warn">学习中 ${cnt.l}</span><span class="chip">未开始 ${cnt.n}</span><span style="flex:1"></span>${syl.status === 'confirmed' && !U.kpEdit ? `<button class="btn sm ghost" data-a="askchange" data-v="我想调整知识点树：">${ic('spark')} 让 AI 老师调整</button>` : ''}<button class="btn sm ${U.kpEdit ? 'primary' : 'ghost'}" data-a="kpedit">${U.kpEdit ? `${ic('check')} 完成` : `${ic('practice')} 编辑`}</button></div>
     ${U.kpEdit ? `<div class="banner info" style="margin:-6px 0 14px">${ic('practice')}<div class="grow">可以改名、添加、删除和调整顺序。改动马上生效，${selfPaced() ? '路径' : '计划'}会跟着更新。</div></div>` : ''}
     ${syl.chapters.map((c, ci) => {
       const avg = c.points.reduce((s, p) => s + M(p.id).m, 0) / (c.points.length || 1);
@@ -926,7 +930,7 @@ function renderKps() {
         ${open ? `<div class="kpdetail fade-in">
           ${k.summary ? `<div class="muted" style="margin-bottom:8px">${fmt(k.summary)}</div>` : ''}
           <div class="row" style="flex-wrap:wrap;gap:6px 16px;margin-bottom:8px"><span>掌握度 <b>${pct(e.m)}</b></span><span>作答 <b>${num(e.attempts)}</b> 次</span><span>答对 <b>${num(e.correct)}</b> 次</span><span>复习盒 <b>${num(e.box)}</b>/5</span></div>
-          ${notes.length ? notes.map(n => `<div style="padding:4px 0"><span class="chip ${n.kind === '误区' ? 'bad' : 'ok'}" style="margin-right:6px">${esc(n.kind)}</span>${fmt(n.text)} <span class="faint" style="font-size:11.5px">${esc((n.at || '').slice(5))}</span></div>`).join('') : '<div class="faint">还没有笔记。在题目侧边栏追问时，Claude 发现的误区会自动记到这里。</div>'}
+          ${notes.length ? notes.map(n => `<div style="padding:4px 0"><span class="chip ${n.kind === '误区' ? 'bad' : 'ok'}" style="margin-right:6px">${esc(n.kind)}</span>${fmt(n.text)} <span class="faint" style="font-size:11.5px">${esc((n.at || '').slice(5))}</span></div>`).join('') : '<div class="faint">还没有笔记。在题目侧边栏追问时，AI 老师发现的误区会自动记到这里。</div>'}
           <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px"><button class="btn sm primary" data-a="practicekp" data-v="${esc(k.id)}">针对「${esc(k.title)}」出题</button><button class="btn sm" data-a="openlesson" data-v="${esc(k.id)}">${ic('learn')} 看讲义</button></div>
         </div>` : ''}`; }).join('')}
     </section>`; }).join('')}
@@ -940,8 +944,8 @@ function renderPlan() {
   const dated = plan && typeof plan.startDate === 'string' && typeof plan.endDate === 'string' && Array.isArray(plan.schedule) && plan.schedule.length > 0;
   if (!plan || (plan.mode !== 'self' && !dated)) {
     const ready = D.syllabus?.status === 'confirmed';
-    if (D.topic.placement === 'pending') return `<div class="page fade-in"><div class="eyebrow">学习计划</div><h1 class="h1">还没有学习计划</h1><div class="card empty" style="margin-top:20px"><div class="big">先做摸底测试</div>做完之后，Claude 会根据你的水平推荐知识点树和计划。<div style="margin-top:14px"><button class="btn primary" data-a="nav" data-v="today">回到今日</button></div></div></div>`;
-    return `<div class="page fade-in"><div class="eyebrow">学习计划</div><h1 class="h1">还没有学习计划</h1><div class="card empty" style="margin-top:20px"><div class="big">${ready ? '告诉 Claude 你的节奏' : '先确认知识点树'}</div>${ready ? '想多少天学完，或者每天做多少题？Claude 会排出每天的安排，由你确认。' : '知识点树确认之后，Claude 会为你排计划。'}<div style="margin-top:14px">${ready ? `<button class="btn primary" data-a="askchange" data-v="帮我制定学习计划：我想">和 Claude 制定计划</button>` : `<button class="btn primary" data-a="nav" data-v="kps">去看知识点树</button>`}</div></div></div>`;
+    if (D.topic.placement === 'pending') return `<div class="page fade-in"><div class="eyebrow">学习计划</div><h1 class="h1">还没有学习计划</h1><div class="card empty" style="margin-top:20px"><div class="big">先做摸底测试</div>做完之后，AI 老师会根据你的水平推荐知识点树和计划。<div style="margin-top:14px"><button class="btn primary" data-a="nav" data-v="today">回到今日</button></div></div></div>`;
+    return `<div class="page fade-in"><div class="eyebrow">学习计划</div><h1 class="h1">还没有学习计划</h1><div class="card empty" style="margin-top:20px"><div class="big">${ready ? '告诉 AI 老师你的节奏' : '先确认知识点树'}</div>${ready ? '想多少天学完，或者每天做多少题？AI 老师会排出每天的安排，由你确认。' : '知识点树确认之后，AI 老师会为你排计划。'}<div style="margin-top:14px">${ready ? `<button class="btn primary" data-a="askchange" data-v="帮我制定学习计划：我想">和 AI 老师制定计划</button>` : `<button class="btn primary" data-a="nav" data-v="kps">去看知识点树</button>`}</div></div></div>`;
   }
   if (plan.mode === 'self') return renderPath();
   const sch = plan.schedule, days = D.stats.days || {};
@@ -953,8 +957,8 @@ function renderPlan() {
   const rec = days[sel.date];
   return `<div class="page fade-in">
     <div class="eyebrow">学习计划 · ${plan.status === 'confirmed' ? '已确认' : '草稿'}</div><h1 class="h1">${plan.mode === 'daily' ? `每天 ${num(plan.dailyCount)} 题，约 ${num(plan.days)} 天学完` : `${num(plan.days)} 天学完 ${esc(D.topic.title)}`}</h1>
-    ${plan.status === 'draft' ? `<div class="banner draft" style="margin-top:16px">${ic('spark')}<div class="grow"><b>这是 Claude 排的计划草稿。</b>确认后「今日」页会按它安排每天的任务。</div><button class="btn sm" data-a="askchange" data-v="我想调整计划：">告诉 Claude 要改什么</button><button class="btn sm primary" data-a="confirmplan">确认计划</button></div>` : ''}
-    <div class="row" style="margin:12px 0 20px;flex-wrap:wrap"><span class="chip">每天 ${num(plan.dailyCount)} 题</span><span class="chip">${esc(plan.startDate.slice(5).replace('-', '/'))} – ${esc(plan.endDate.slice(5).replace('-', '/'))}</span>${plan.status === 'confirmed' ? (behind ? `<span class="chip warn">落后 ${behind} 个知识点</span>` : '<span class="chip ok">进度正常</span>') : ''}${paceChip()}<span style="flex:1"></span>${plan.status === 'confirmed' ? `<button class="btn sm" data-a="askchange" data-v="${behind ? '我落后进度了，帮我调整计划' : '我想调整计划：'}">${ic('spark')} 和 Claude 调整计划</button>` : ''}</div>
+    ${plan.status === 'draft' ? `<div class="banner draft" style="margin-top:16px">${ic('spark')}<div class="grow"><b>这是 AI 老师排的计划草稿。</b>确认后「今日」页会按它安排每天的任务。</div><button class="btn sm" data-a="askchange" data-v="我想调整计划：">告诉 AI 老师要改什么</button><button class="btn sm primary" data-a="confirmplan">确认计划</button></div>` : ''}
+    <div class="row" style="margin:12px 0 20px;flex-wrap:wrap"><span class="chip">每天 ${num(plan.dailyCount)} 题</span><span class="chip">${esc(plan.startDate.slice(5).replace('-', '/'))} – ${esc(plan.endDate.slice(5).replace('-', '/'))}</span>${plan.status === 'confirmed' ? (behind ? `<span class="chip warn">落后 ${behind} 个知识点</span>` : '<span class="chip ok">进度正常</span>') : ''}${paceChip()}<span style="flex:1"></span>${plan.status === 'confirmed' ? `<button class="btn sm" data-a="askchange" data-v="${behind ? '我落后进度了，帮我调整计划' : '我想调整计划：'}">${ic('spark')} 和 AI 老师调整计划</button>` : ''}</div>
     <section class="card">
       <div class="row" style="margin-bottom:14px"><div style="flex:1">${mbar(doneDays / sch.length, 'var(--ok)')}</div><span class="faint" style="font-size:12.5px">已学习 ${doneDays} / ${num(sch.length)} 天</span></div>
       <div class="cal">${['一', '二', '三', '四', '五', '六', '日'].map(w => `<div class="wd">${w}</div>`).join('')}
@@ -997,8 +1001,8 @@ function renderPath() {
   };
   return `<div class="page fade-in">
     <div class="eyebrow">学习路径 · ${plan.status === 'confirmed' ? '已确认' : '草稿'}</div><h1 class="h1">${num(t.kpTotal)} 个知识点，按自己的节奏学</h1>
-    ${plan.status === 'draft' ? `<div class="banner draft" style="margin-top:16px">${ic('spark')}<div class="grow"><b>这是 Claude 排的学习路径草稿。</b>没有日期，按顺序想学就学；确认后「今日」页会告诉你下一站学什么。</div><button class="btn sm" data-a="askchange" data-v="我想调整学习路径：">告诉 Claude 要改什么</button><button class="btn sm primary" data-a="confirmplan">确认路径</button></div>` : ''}
-    <div class="row" style="margin:12px 0 20px;flex-wrap:wrap"><span class="chip">已学 ${num(t.learned)} / ${num(t.kpTotal)}</span><span class="chip">已掌握 ${num(t.mastered)}</span>${t.due.length ? `<span class="chip accent">可以复习 ${num(t.due.length)}</span>` : ''}${paceChip()}<span style="flex:1"></span>${plan.status === 'confirmed' ? `<button class="btn sm" data-a="askchange" data-v="我想调整学习路径：">${ic('spark')} 和 Claude 调整路径</button>` : ''}</div>
+    ${plan.status === 'draft' ? `<div class="banner draft" style="margin-top:16px">${ic('spark')}<div class="grow"><b>这是 AI 老师排的学习路径草稿。</b>没有日期，按顺序想学就学；确认后「今日」页会告诉你下一站学什么。</div><button class="btn sm" data-a="askchange" data-v="我想调整学习路径：">告诉 AI 老师要改什么</button><button class="btn sm primary" data-a="confirmplan">确认路径</button></div>` : ''}
+    <div class="row" style="margin:12px 0 20px;flex-wrap:wrap"><span class="chip">已学 ${num(t.learned)} / ${num(t.kpTotal)}</span><span class="chip">已掌握 ${num(t.mastered)}</span>${t.due.length ? `<span class="chip accent">可以复习 ${num(t.due.length)}</span>` : ''}${paceChip()}<span style="flex:1"></span>${plan.status === 'confirmed' ? `<button class="btn sm" data-a="askchange" data-v="我想调整学习路径：">${ic('spark')} 和 AI 老师调整路径</button>` : ''}</div>
     <section class="card"><div class="row" style="margin-bottom:6px"><div style="flex:1">${mbar(t.kpTotal ? t.learned / t.kpTotal : 0, 'var(--ok)')}</div><span class="faint" style="font-size:12.5px">已学 ${num(t.learned)} / ${num(t.kpTotal)} 个知识点</span></div>
       ${groups.map(g => `<div class="pgroup"><div class="pgh" data-content>${esc(g.ch)}</div>${g.steps.map(row).join('')}</div>`).join('')}
     </section>
@@ -1008,14 +1012,14 @@ function renderPath() {
 function paceDialog() {
   const self = selfPaced(), left = allPoints().filter(id => !M(id).attempts).length, pd = U.pd;
   if (self) return `<div class="h2">${ic('plan')} 改成按日程</div>
-    <p style="margin-top:8px">${D.plan ? `把还没学的 ${left} 个知识点从今天起排进日历。学习记录、掌握度和复习都保留。` : '之后 Claude 排计划时会带上日期。'}</p>
+    <p style="margin-top:8px">${D.plan ? `把还没学的 ${left} 个知识点从今天起排进日历。学习记录、掌握度和复习都保留。` : '之后 AI 老师排计划时会带上日期。'}</p>
     ${D.plan ? `<div class="pdopts">
       <label class="chk"><input type="radio" name="pdkind" id="pdDaily" ${pd.kind === 'daily' ? 'checked' : ''}> <span>每天</span> <input type="number" id="pdCount" min="1" max="200" value="${num(pd.dailyCount)}"> <span>题</span></label>
       <label class="chk"><input type="radio" name="pdkind" id="pdDeadline" ${pd.kind === 'deadline' ? 'checked' : ''}> <span>在</span> <input type="number" id="pdDays" min="1" max="365" value="${num(pd.days)}"> <span>天内学完</span></label>
     </div>` : ''}
     <div class="acts"><button class="btn" data-a="closemodal">取消</button><button class="btn primary" data-a="paceok">改成按日程</button></div>`;
   return `<div class="h2">${ic('kps')} 改成自定进度</div>
-    <p style="margin-top:8px">${D.plan ? '去掉日期，按知识点顺序自己安排：不再有每日任务，也不会显示"落后"。学习记录、掌握度和复习都保留，之后随时可以再排日程。' : '之后 Claude 排的学习路径不带日期。'}</p>
+    <p style="margin-top:8px">${D.plan ? '去掉日期，按知识点顺序自己安排：不再有每日任务，也不会显示"落后"。学习记录、掌握度和复习都保留，之后随时可以再排日程。' : '之后 AI 老师排的学习路径不带日期。'}</p>
     <div class="acts"><button class="btn" data-a="closemodal">取消</button><button class="btn primary" data-a="paceok">改成自定进度</button></div>`;
 }
 
@@ -1033,12 +1037,12 @@ function lessonChip(id) {
   return l.read ? `<span class="chip ok">${ic('check')}已读</span>` : `<span class="chip accent">约 ${num(l.minutes)} 分钟</span>`;
 }
 function renderLearn() {
-  if (!D.syllabus) return `<div class="page fade-in"><div class="eyebrow">学习</div><h1 class="h1">还没有知识点</h1><div class="card empty" style="margin-top:20px"><div class="big">先确认知识点树</div>有了知识点，Claude 才能为每一个写讲义。<div style="margin-top:14px"><button class="btn primary" data-a="nav" data-v="kps">去看知识点树</button></div></div></div>`;
+  if (!D.syllabus) return `<div class="page fade-in"><div class="eyebrow">学习</div><h1 class="h1">还没有知识点</h1><div class="card empty" style="margin-top:20px"><div class="big">先确认知识点树</div>有了知识点，AI 老师才能为每一个写讲义。<div style="margin-top:14px"><button class="btn primary" data-a="nav" data-v="kps">去看知识点树</button></div></div></div>`;
   if (U.lessonId && KP[U.lessonId]) return renderLesson();
   const todo = learnTodo(), read = allPoints().filter(id => lessonOf(id)?.read).length;
   return `<div class="page fade-in">
     <div class="eyebrow">学习</div><h1 class="h1">做题之前，先读一读</h1>
-    <div class="muted" style="margin-top:6px;font-size:13.5px">每个知识点一份讲义，由 Claude 按你的背景和错题来写。只读不计分，随时可以跳过直接练。</div>
+    <div class="muted" style="margin-top:6px;font-size:13.5px">每个知识点一份讲义，由 AI 老师按你的背景和错题来写。只读不计分，随时可以跳过直接练。</div>
     <div class="row" style="margin:14px 0 20px;flex-wrap:wrap"><span class="chip">已读 ${read} / ${allPoints().length}</span>${todo.length ? `<button class="btn sm primary" data-a="learnfirst">${ic('learn')} 先学今天的 ${todo.length} 个新知识点</button>` : ''}</div>
     ${D.syllabus.chapters.map(c => `<section class="card" style="margin-bottom:14px">
       <div class="chhead"><b style="flex:1;min-width:0">${esc(c.title)}</b><span class="faint" style="font-size:12px">${c.points.filter(p => lessonOf(p.id)?.read).length}/${num(c.points.length)} 已读</span></div>
@@ -1061,7 +1065,7 @@ function lessonBlock(b) {
     // 小组件的 HTML 绝不拼进这个页面：这里只放一个占位，mountWidgets() 再放一个隔离框架（/widget.html），用 postMessage 把 HTML 交给它。
     if (typeof b.html !== 'string') return '';
     const err = lessonOf(U.lessonId)?.widgetError || U.werr?.[U.lessonId];
-    if (err) return `<figure class="lfig"><div class="lwerr"><b>这个交互小组件出错了</b><div class="lwfall" data-raw>${fmt(b.fallback)}</div><div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="btn sm" data-a="widgetredo">${ic('spark')} 让 Claude 重做</button><span class="faint mono" style="font-size:11.5px" data-raw>${esc(err)}</span></div></div></figure>`;
+    if (err) return `<figure class="lfig"><div class="lwerr"><b>这个交互小组件出错了</b><div class="lwfall" data-raw>${fmt(b.fallback)}</div><div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="btn sm" data-a="widgetredo">${ic('spark')} 让 AI 老师重做</button><span class="faint mono" style="font-size:11.5px" data-raw>${esc(err)}</span></div></div></figure>`;
     return `<figure class="lfig"><div class="lwidget" data-th="${isDark() ? 'd' : 'l'}"><div class="lwload">正在载入交互小组件…</div></div><figcaption data-raw>${ic('bolt')} ${fmt(b.caption)}</figcaption></figure>`;
   }
   return '';
@@ -1104,15 +1108,15 @@ function renderLesson() {
     const gen = st?.status === 'generating';
     return `<div class="page lesson fade-in">${head}
       <div class="card empty" style="margin-top:20px">${gen
-        ? `<div class="big">${offline() ? '等 Claude 上线后开始写' : 'Claude 正在为你写这份讲义…'}</div>${offline() ? '在 Claude Code 中输入 <code>/learn</code>，讲义写好后会自动出现在这里。' : '通常不到一分钟。写好后会自动出现在这里。'}<div class="lskel"><i></i><i></i><i></i></div>`
+        ? `<div class="big">${offline() ? '等 AI 老师上线后开始写' : 'AI 老师正在为你写这份讲义…'}</div>${offline() ? '在你的 AI 工具里输入 <code>/learn</code>，讲义写好后会自动出现在这里。' : '通常不到一分钟。写好后会自动出现在这里。'}<div class="lskel"><i></i><i></i><i></i></div>`
         : st?.status === 'failed' ? `<div class="big">这份讲义没有写成</div>${esc(st.error || '')}<div style="margin-top:14px"><button class="btn primary" data-a="openlesson" data-v="${esc(id)}">再试一次</button></div>`
-        : `<div class="big">还没有这份讲义</div><div style="margin-top:14px"><button class="btn primary" data-a="openlesson" data-v="${esc(id)}">让 Claude 写</button></div>`}
+        : `<div class="big">还没有这份讲义</div><div style="margin-top:14px"><button class="btn primary" data-a="openlesson" data-v="${esc(id)}">让 AI 老师写</button></div>`}
       </div>
       <div class="row" style="margin-top:16px;justify-content:center">${practise.replace('btn primary', 'btn')}</div></div>`;
   }
   const revising = !!st?.revising;
   return `<div class="page lesson fade-in" data-lkey="${esc(id)}:${num(L.version)}">${head}
-    <div class="row" style="margin:12px 0 18px;flex-wrap:wrap;gap:8px">${[['讲简单点', '请把这份讲义讲得更简单一些，少用术语，多用例子。'], ['讲深一点', '请把这份讲义讲得更深入一些，补充原理和边界情况。'], ['换个例子', '请换一组例子和图来讲这份讲义。']].map(([l, ask]) => `<button class="btn sm" data-a="lessonask" data-v="${esc(ask)}" ${revising ? 'disabled' : ''}>${l}</button>`).join('')}${revising ? `<span class="chip accent">${offline() ? '等 Claude 上线后重写' : 'Claude 正在重写…'}</span>` : ''}</div>
+    <div class="row" style="margin:12px 0 18px;flex-wrap:wrap;gap:8px">${[['讲简单点', '请把这份讲义讲得更简单一些，少用术语，多用例子。'], ['讲深一点', '请把这份讲义讲得更深入一些，补充原理和边界情况。'], ['换个例子', '请换一组例子和图来讲这份讲义。']].map(([l, ask]) => `<button class="btn sm" data-a="lessonask" data-v="${esc(ask)}" ${revising ? 'disabled' : ''}>${l}</button>`).join('')}${revising ? `<span class="chip accent">${offline() ? '等 AI 老师上线后重写' : 'AI 老师正在重写…'}</span>` : ''}</div>
     ${L.sections.map((s, i) => lessonSection(s, id) + (i === 0 ? videoCard(id, L) : '')).join('')}
     ${L.sources?.length ? `<section class="lsec"><h2 class="lh">出处</h2>${L.sources.map((c, i) => citeBlock(c, `l:${id}:${i}`)).join('')}</section>` : ''}
     <div class="lfoot" id="lessonEnd">
@@ -1141,7 +1145,7 @@ function videoCard(id, L) {
     return `<section class="lvideo">
       <div class="lvsteps">${labels.map((l, i) => `<span class="lvstep ${i < at ? 'done' : i === at ? 'now' : ''}">${i < at ? ic('check') : i === at ? '<i class="spin"></i>' : '<i class="dot"></i>'}<span>${l}</span></span>`).join('')}</div>
       <div class="lvbar"><i style="width:${Math.round(pct)}%"></i></div>
-      <div class="row" style="margin-top:10px;gap:10px"><span class="faint" style="font-size:12.5px;flex:1;min-width:0">${offline() && at === 0 ? '等 Claude 上线后开始做' : num(v.attempts) > 1 ? `第 ${num(v.attempts)} 次渲染：上一次出错了，Claude 改了代码` : '可以离开这个页面，做好后会自动出现在这里。'}</span><button class="btn sm" data-a="videocancel">取消</button></div>
+      <div class="row" style="margin-top:10px;gap:10px"><span class="faint" style="font-size:12.5px;flex:1;min-width:0">${offline() && at === 0 ? '等 AI 老师上线后开始做' : num(v.attempts) > 1 ? `第 ${num(v.attempts)} 次渲染：上一次出错了，AI 老师改了代码` : '可以离开这个页面，做好后会自动出现在这里。'}</span><button class="btn sm" data-a="videocancel">取消</button></div>
     </section>`;
   }
   const failed = v?.status === 'failed' ? `<div class="lvfail"><b>视频没有做成</b><div class="faint" style="font-size:12.5px;margin-top:2px;word-break:break-word">${esc(v.error || '')}</div><div class="row" style="margin-top:10px;gap:8px"><button class="btn sm primary" data-a="videogen" ${V.available ? '' : 'disabled'}>再试一次</button><button class="btn sm ghost" data-a="videodismiss">关闭</button></div></div>` : '';
@@ -1159,7 +1163,7 @@ function videoCard(id, L) {
     if (videoHintOff()) return '';
     return `<section class="lvideo lvhint"><span class="lvicon">${ic('video')}</span><div style="flex:1;min-width:0"><b>视频讲解</b><div class="muted" style="font-size:13px;margin-top:2px">视频讲解需要先安装 Manim（3Blue1Brown 的动画引擎）。在终端里运行 <code>uv tool install manim</code> 或 <code>pipx install manim</code>，一分钟内这里会出现「生成视频」按钮。</div></div><button class="btn sm ghost" data-a="videohintoff">不再提示</button></section>`;
   }
-  return `<section class="lvideo lvhint"><span class="lvicon">${ic('video')}</span><div style="flex:1;min-width:0"><b>把这份讲义做成 1–2 分钟的动画</b><div class="muted" style="font-size:13px;margin-top:2px">Claude 写讲稿和动画代码，在你的电脑上渲染。大约 1–3 分钟。${V.voice ? V.voice.online ? '旁白用联网语音合成，讲稿文字会发给语音服务。' : '旁白用本机的声音。' : ''}</div></div><button class="btn" data-a="videogen">生成视频</button></section>`;
+  return `<section class="lvideo lvhint"><span class="lvicon">${ic('video')}</span><div style="flex:1;min-width:0"><b>把这份讲义做成 1–2 分钟的动画</b><div class="muted" style="font-size:13px;margin-top:2px">AI 老师写讲稿和动画代码，在你的电脑上渲染。大约 1–3 分钟。${V.voice ? V.voice.online ? '旁白用联网语音合成，讲稿文字会发给语音服务。' : '旁白用本机的声音。' : ''}</div></div><button class="btn" data-a="videogen">生成视频</button></section>`;
 }
 // 播放到哪一章，就点亮哪一章的按钮。直接改 DOM，不重绘（重绘会让视频从头开始）。
 document.addEventListener('timeupdate', e => {
@@ -1203,10 +1207,10 @@ function srcCard(x) {
         <div class="faint srcp">${x.uploaded ? '上传的文件' : `<span data-raw>${esc(x.path || '')}</span>`}</div>
         ${facts ? `<div class="srcf">${facts}</div>` : ''}
       </div>
-      ${x.status !== 'proposed' ? `<span class="seg srctrust" title="Claude 怎么对待这份资料">${[['reference', '参考资料'], ['notes', '我的笔记']].map(([v, l]) => `<button class="${x.trust === v ? 'on' : ''}" data-a="srctrust" data-v="${esc(x.id)}:${v}">${l}</button>`).join('')}</span>` : ''}
+      ${x.status !== 'proposed' ? `<span class="seg srctrust" title="AI 老师怎么对待这份资料">${[['reference', '参考资料'], ['notes', '我的笔记']].map(([v, l]) => `<button class="${x.trust === v ? 'on' : ''}" data-a="srctrust" data-v="${esc(x.id)}:${v}">${l}</button>`).join('')}</span>` : ''}
     </div>
-    ${x.status !== 'proposed' ? `<div class="srchint">${x.trust === 'notes' ? '我的笔记：可能有写错的地方，Claude 会按正确的教并指出来' : '参考资料：以它为准；Claude 觉得过时或有误时会加一句说明'}</div>` : ''}
-    ${x.status === 'proposed' ? `<div class="banner draft" style="margin:12px 0 0">${ic('spark')}<div class="grow">Claude 提议把这个位置作为学习资料。确认之后才会读取。</div><button class="btn sm primary" data-a="srcconfirm" data-v="${esc(x.id)}">确认添加</button><button class="btn sm" data-a="srcremove" data-v="${esc(x.id)}">不要</button></div>` : ''}
+    ${x.status !== 'proposed' ? `<div class="srchint">${x.trust === 'notes' ? '我的笔记：可能有写错的地方，AI 老师会按正确的教并指出来' : '参考资料：以它为准；AI 老师觉得过时或有误时会加一句说明'}</div>` : ''}
+    ${x.status === 'proposed' ? `<div class="banner draft" style="margin:12px 0 0">${ic('spark')}<div class="grow">AI 老师提议把这个位置作为学习资料。确认之后才会读取。</div><button class="btn sm primary" data-a="srcconfirm" data-v="${esc(x.id)}">确认添加</button><button class="btn sm" data-a="srcremove" data-v="${esc(x.id)}">不要</button></div>` : ''}
     ${x.status === 'error' ? `<div class="banner err" style="margin:12px 0 0"><div class="grow">${esc(x.error || '')}</div></div>` : ''}
     ${x.noTextPages?.length ? `<div class="srcnote warn">${x.noTextPages.map(n => `<div>「${esc(n.file)}」有 ${num(n.pages)} 页读不到文字（可能是扫描页），这些页暂时不能用来出题</div>`).join('')}</div>` : ''}
     ${skipped.length ? `<div class="srcnote"><span>跳过了：</span>${skipped.map(([k, n]) => `<span>${SKIP_LABEL[k] || esc(k)}</span> ${num(n)}`).join(SEP())}</div>` : ''}
@@ -1233,7 +1237,7 @@ function srcAdder() {
       <button class="btn sm" data-a="srcupload">${ic('upload')} 上传文件</button>
     </div>
     <div class="srchint" style="margin-left:0">${pick ? '<div>选择：文件留在原处，改了之后可以重新读取</div>' : ''}<div>上传：随学另存一份，之后改原文件不影响它</div></div>
-    <div class="faint" style="font-size:12.5px;margin-top:10px;line-height:1.6">可以是有文字的 PDF、Markdown 或文本笔记、代码仓库。文件夹里 .gitignore 忽略的文件、像密钥的文件（.env、私钥等）会跳过。按路径添加的资料留在原处，只记位置；Claude 只读到它用到的段落。</div>
+    <div class="faint" style="font-size:12.5px;margin-top:10px;line-height:1.6">可以是有文字的 PDF、Markdown 或文本笔记、代码仓库。文件夹里 .gitignore 忽略的文件、像密钥的文件（.env、私钥等）会跳过。按路径添加的资料留在原处，只记位置；AI 老师只读到它用到的段落。</div>
   </section>`;
 }
 function sourcesStartCard() {
@@ -1243,7 +1247,7 @@ function sourcesStartCard() {
     <div class="h2">${ic('sources')} 从你的资料开始</div>
     <div class="steps">
       ${row(1, ok ? 'done' : 'cur', '添加资料', '教材 PDF、笔记文件夹或代码仓库，可以加好几份。', ok ? '' : `<button class="btn primary sm" data-a="nav" data-v="sources">去添加</button>`)}
-      ${row(2, ok ? 'cur' : '', '开始规划', 'Claude 会先看资料的目录，再问你想学哪部分、现在的基础和目标。', ok ? `<button class="btn primary sm" data-a="srcstart" ${busy ? 'disabled' : ''}>${busy ? '资料读取中…' : '开始规划'}</button>` : '')}
+      ${row(2, ok ? 'cur' : '', '开始规划', 'AI 老师会先看资料的目录，再问你想学哪部分、现在的基础和目标。', ok ? `<button class="btn primary sm" data-a="srcstart" ${busy ? 'disabled' : ''}>${busy ? '资料读取中…' : '开始规划'}</button>` : '')}
       ${row(3, '', '确认知识点树和计划', '每个知识点都对应资料里讲它的地方。')}
     </div>
   </section>`;
@@ -1257,9 +1261,9 @@ function renderSources() {
   return `<div class="page fade-in">
     <div class="eyebrow">学习资料</div>
     <h1 class="h1">资料</h1>
-    <p class="muted" style="margin:6px 0 18px;font-size:14px">Claude 依据这里的资料写讲义、出题，每道题都标出原文在哪一页、哪几行。资料留在你的电脑上。</p>
-    ${pending ? `<div class="banner draft">${ic('spark')}<div class="grow">${list.some(x => x.indexedAt) ? '资料准备好了就开始规划：Claude 会先看目录，再问你想学哪部分。' : '先添加至少一份资料。'}</div>${list.some(x => x.indexedAt) ? `<button class="btn primary sm" data-a="srcstart" ${busy ? 'disabled' : ''}>${busy ? '资料读取中…' : '开始规划'}</button>` : ''}</div>`
-      : D.syllabus && fresh.length ? `<div class="banner draft">${ic('spark')}<div class="grow">${fresh.length === 1 ? `「${esc(fresh[0].title)}」` : `${num(fresh.length)} 份资料`}还没有对应到知识点，或者有了变化。</div><button class="btn primary sm" data-a="srcplan" ${busy ? 'disabled' : ''}>让 Claude 据此补充知识点</button></div>` : ''}
+    <p class="muted" style="margin:6px 0 18px;font-size:14px">AI 老师依据这里的资料写讲义、出题，每道题都标出原文在哪一页、哪几行。资料留在你的电脑上。</p>
+    ${pending ? `<div class="banner draft">${ic('spark')}<div class="grow">${list.some(x => x.indexedAt) ? '资料准备好了就开始规划：AI 老师会先看目录，再问你想学哪部分。' : '先添加至少一份资料。'}</div>${list.some(x => x.indexedAt) ? `<button class="btn primary sm" data-a="srcstart" ${busy ? 'disabled' : ''}>${busy ? '资料读取中…' : '开始规划'}</button>` : ''}</div>`
+      : D.syllabus && fresh.length ? `<div class="banner draft">${ic('spark')}<div class="grow">${fresh.length === 1 ? `「${esc(fresh[0].title)}」` : `${num(fresh.length)} 份资料`}还没有对应到知识点，或者有了变化。</div><button class="btn primary sm" data-a="srcplan" ${busy ? 'disabled' : ''}>让 AI 老师据此补充知识点</button></div>` : ''}
     ${list.map(srcCard).join('')}
     ${srcAdder()}
   </div>`;
@@ -1293,7 +1297,7 @@ async function uploadSources(files) {
 // ---------- 交互小组件：隔离框架 ----------
 const isDark = () => U.theme === 'dark' || (U.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
 const WIDGET_VARS = ['--bg', '--surface', '--surface-2', '--border', '--border-2', '--text', '--text-2', '--text-3', '--accent', '--accent-h', '--accent-soft', '--accent-text', '--ok', '--ok-soft', '--bad', '--bad-soft', '--warn', '--warn-soft', '--code-bg', '--mono'];
-// 小组件是 Claude 写的 HTML + JS，页面不信任它。它不在这个页面里运行，而是在 /widget.html 这个宿主页里：
+// 小组件是 AI 老师写的 HTML + JS，页面不信任它。它不在这个页面里运行，而是在 /widget.html 这个宿主页里：
 //   · 框架是 sandbox="allow-scripts"、没有 allow-same-origin，宿主页的响应头里也有 CSP sandbox：来源是不透明的，
 //     读不到这个页面的 DOM、Cookie 和本地存储，不能弹窗、提交表单、跳转整个页面；
 //   · 宿主页有自己的内容安全策略（default-src 'none'，只许内联脚本和样式、data: 图片）：不能 fetch / XHR / WebSocket，
@@ -1409,15 +1413,15 @@ function renderPanel() {
   } else {
     head = `<div class="pav">${ic('spark')}</div><div style="min-width:0;flex:1"><div class="ttl">学习助手</div><div class="ctx">${D.topic ? esc(D.topic.title) + ' · 计划、进度、任何问题' : '新建主题后开始'}</div></div>`;
     chips = !D.topic ? [] : !D.syllabus ? [] : D.plan?.status === 'confirmed' ? ['今天先学什么？', '总结一下我最近的薄弱点', '我想调整计划'] : [];
-    ph = D.topic ? '问 Claude 任何关于学习的问题…' : '先新建一个学习主题';
+    ph = D.topic ? '问 AI 老师任何关于学习的问题…' : '先新建一个学习主题';
   }
   const typing = pendingFor(key, isQ ? ['chat.message'] : ['chat.message', 'topic.create', 'syllabus.confirm', 'plan.confirm', 'set.finished']);
   const off = offline();
   const msgs = th.map((m, n) => m.role === 'user'
-    ? `<div class="msg user"><div><div class="bub">${fmt(m.text).replace(/\n/g, '<br>')}</div>${typing && off && n === th.length - 1 ? '<div class="q">排队中 · Claude 上线后回复</div>' : ''}</div></div>`
+    ? `<div class="msg user"><div><div class="bub">${fmt(m.text).replace(/\n/g, '<br>')}</div>${typing && off && n === th.length - 1 ? '<div class="q">排队中 · AI 老师上线后回复</div>' : ''}</div></div>`
     : `<div class="msg"><div class="av">${ic('spark')}</div><div class="bub">${md(m.text)}</div></div>`).join('');
   const dots = typing && !off ? `<div class="msg"><div class="av">${ic('spark')}</div><div class="typing"><i></i><i></i><i></i></div></div>` : '';
-  const empty = !th.length && !top && !typing ? `<div class="faint" style="text-align:center;padding:30px 10px;font-size:13px">${D.topic ? '这里是你和 Claude 的对话。<br>在浏览器里发的消息，Claude Code 那边能看到并回复。' : '新建主题后，Claude 会在这里和你一起制定计划。'}</div>` : '';
+  const empty = !th.length && !top && !typing ? `<div class="faint" style="text-align:center;padding:30px 10px;font-size:13px">${D.topic ? '这里是你和 AI 老师的对话。<br>你在这里发的消息，AI 老师会看到并回复。' : '新建主题后，AI 老师会在这里和你一起制定计划。'}</div>` : '';
   const draft = U.drafts['chat:' + key] || '';
   return `<aside class="panel">
     <div class="presize" data-resize title="拖动调整宽度，双击恢复默认"></div>
@@ -1428,14 +1432,14 @@ function renderPanel() {
       <div class="inbox ${V.state}">${V.state === 'recording'
         ? `<div class="wavebox" title="正在听…说完再点一次麦克风"><canvas id="voiceWave"></canvas></div>`
         : `<textarea id="chatInput" rows="1" placeholder="${esc(V.state === 'transcribing' ? '正在转成文字…' : ph)}" ${D.topic && V.state !== 'transcribing' ? '' : 'disabled'}>${esc(draft)}</textarea>`}${voiceButton()}<button class="send" data-a="send" ${draft.trim() ? '' : 'disabled'} title="发送">${ic('send')}</button></div>
-      <div class="infoot"><span id="voiceHint">${V.state === 'recording' ? '正在录音 ' + mm((Date.now() - V.t0) / 1000) + ' · Esc 取消' : V.state === 'transcribing' ? '本机 Whisper 正在转写…' : '↵ 发送 · ⇧↵ 换行'}</span><span>${off ? '离线：消息会排队' : D.agent.demo ? '演示模式' : '已连接 Claude Code'}</span></div>
+      <div class="infoot"><span id="voiceHint">${V.state === 'recording' ? '正在录音 ' + mm((Date.now() - V.t0) / 1000) + ' · Esc 取消' : V.state === 'transcribing' ? '本机 Whisper 正在转写…' : '↵ 发送 · ⇧↵ 换行'}</span><span>${off ? '离线：消息会排队' : D.agent.demo ? '演示模式' : `已连接 ${esc(agentName())}`}</span></div>
     </div>
   </aside>`;
 }
 function explainCard(q, a, s) {
   if (!a) return finished(s) ? `<div class="xcard"><div class="xhead lock">${ic('lock')} 这道题没有作答</div></div>`
-    : `<div class="xcard"><div class="xhead lock">${ic('lock')} 提交答案后显示讲解</div><div class="xsec muted" style="font-size:13px">先独立思考。卡住了可以在下面要一个提示，Claude 不会直接告诉你答案。</div></div>`;
-  if (a.grading) return `<div class="xcard"><div class="xhead warn">${ic('spark')} ${offline() ? '等待 Claude 上线后判分' : 'Claude 正在判分…'}</div>${offline() ? '' : '<div class="xsec"><div class="typing"><i></i><i></i><i></i></div></div>'}</div>`;
+    : `<div class="xcard"><div class="xhead lock">${ic('lock')} 提交答案后显示讲解</div><div class="xsec muted" style="font-size:13px">先独立思考。卡住了可以在下面要一个提示，AI 老师不会直接告诉你答案。</div></div>`;
+  if (a.grading) return `<div class="xcard"><div class="xhead warn">${ic('spark')} ${offline() ? '等待 AI 老师上线后判分' : 'AI 老师正在判分…'}</div>${offline() ? '' : '<div class="xsec"><div class="typing"><i></i><i></i><i></i></div></div>'}</div>`;
   if (a.hidden) return `<div class="xcard"><div class="xhead lock">${ic('lock')} 整套交卷后统一显示讲解</div></div>`;
   const ex = q.explanation || {}, secs = [];
   if (q.type === 'short') {
@@ -1454,9 +1458,9 @@ function explainCard(q, a, s) {
   if (q.source) secs.push(`<div class="xsec"><div class="h">出处</div>${citeBlock(q.source, `q:${s.meta.id}/${q.id}`)}</div>`);
   if (ex.tip) secs.push(`<div class="xsec"><div class="h">记住一句话</div>${fmt(ex.tip)}</div>`);
   if (a.feedback) secs.push(`<div class="xsec fade-in" style="background:var(--accent-soft)"><div class="h" style="color:var(--accent-text)">针对你的作答</div>${md(a.feedback)}</div>`);
-  else if (a.feedbackPending) secs.push(`<div class="xsec"><div class="xpend">${ic('spark')} ${offline() ? '已排队，Claude 上线后分析' : 'Claude 正在分析你的作答…'}</div></div>`);
+  else if (a.feedbackPending) secs.push(`<div class="xsec"><div class="xpend">${ic('spark')} ${offline() ? '已排队，AI 老师上线后分析' : 'AI 老师正在分析你的作答…'}</div></div>`);
   if (a.flag) secs.push(a.flag.status === 'pending'
-    ? `<div class="xsec"><div class="xpend">${ic('flag')} 已反馈「${esc(a.flag.reason)}」· ${offline() ? 'Claude 上线后复核' : 'Claude 正在复核…'}</div></div>`
+    ? `<div class="xsec"><div class="xpend">${ic('flag')} 已反馈「${esc(a.flag.reason)}」· ${offline() ? 'AI 老师上线后复核' : 'AI 老师正在复核…'}</div></div>`
     : `<div class="xsec fade-in" style="background:var(--warn-soft)"><div class="h" style="color:var(--warn)">复核结果${a.flag.regraded ? ' · 已重新判分' : a.flag.changed ? ' · 题目已修正' : ''}</div>${md(a.flag.result || '')}</div>`);
   const head = q.type === 'short'
     ? `<div class="xhead ${a.correct ? 'ok' : 'warn'}">${ic(a.correct ? 'check' : 'note')} 得分 ${Math.round((a.score || 0) * 100)} · ${a.correct ? '要点基本覆盖' : '还差一些要点'}</div>`
@@ -1465,7 +1469,7 @@ function explainCard(q, a, s) {
     !a.correct && !a.feedback && !a.feedbackPending ? `<button class="btn sm" data-a="personal">${ic('spark')} 针对我的答案再分析</button>` : '',
     !a.flag ? `<button class="btn sm ghost" data-a="flag">${ic('flag')} 这题有问题</button>` : '',
   ].join('');
-  const flagBox = U.flagOpen === q.id ? `<div class="flagbox fade-in"><div style="font-size:12.5px;font-weight:600">哪里有问题？Claude 会复核，有误就修正并重新判分。</div><div class="toggles">${['答案有误', '题目表述不清', '有多个正确答案', '超出学习范围'].map(r => `<button class="tog" data-a="flagwhy" data-v="${r}">${r}</button>`).join('')}</div></div>` : '';
+  const flagBox = U.flagOpen === q.id ? `<div class="flagbox fade-in"><div style="font-size:12.5px;font-weight:600">哪里有问题？AI 老师会复核，有误就修正并重新判分。</div><div class="toggles">${['答案有误', '题目表述不清', '有多个正确答案', '超出学习范围'].map(r => `<button class="tog" data-a="flagwhy" data-v="${r}">${r}</button>`).join('')}</div></div>` : '';
   return `<div class="xcard fade-in">${head}${secs.join('')}${btns ? `<div class="xacts">${btns}</div>` : ''}${flagBox}</div>`;
 }
 
@@ -1496,7 +1500,7 @@ function render(scrollTop) {
   else main = renderToday();
   if (ctxKey() === 'assistant' && (narrow() ? U.drawer : U.panel)) U.unread = false;
 
-  swapApp(`<div class="app ${U.panel ? '' : 'nopanel'} ${U.drawer ? 'drawer' : ''} ${U.connected ? '' : 'disconnected'} ${resizing ? 'resizing' : ''}" ${panelStyle()}>${renderTop()}${U.connected ? '' : `<div class="connbar">和本地服务的连接断开了。在学习文件夹里重新打开 Claude Code 并输入 /learn，页面会自动恢复。</div>`}<div class="body">${D.topic ? renderNav() : '<nav class="nav"></nav>'}<main class="main">${main}</main>${renderPanel()}</div><div class="backdrop" data-a="closedrawer"></div></div>${modal()}`);
+  swapApp(`<div class="app ${U.panel ? '' : 'nopanel'} ${U.drawer ? 'drawer' : ''} ${U.connected ? '' : 'disconnected'} ${resizing ? 'resizing' : ''}" ${panelStyle()}>${renderTop()}${U.connected ? '' : `<div class="connbar">和本地服务的连接断开了。重新打开你的 AI 工具并输入 /learn，页面会自动恢复。</div>`}<div class="body">${D.topic ? renderNav() : '<nav class="nav"></nav>'}<main class="main">${main}</main>${renderPanel()}</div><div class="backdrop" data-a="closedrawer"></div></div>${modal()}`);
 
   localize(document.getElementById('app'));
   watchLessonEnd();
@@ -1565,7 +1569,7 @@ function modal() {
       ${e.op === 'addPoint' ? `<p style="margin-top:8px">加到「<span data-content>${esc(e.chapterTitle)}</span>」</p>` : ''}
       <label for="seTitle" style="margin-top:10px">${e.op === 'addChapter' || e.op === 'renameChapter' ? '章节名称' : '知识点名称'}</label><input id="seTitle" value="${esc(e.title)}" maxlength="80" autocomplete="off">
       ${e.op === 'addChapter' ? `<label for="sePoint">第一个知识点</label><input id="sePoint" value="${esc(e.pointTitle)}" maxlength="80" autocomplete="off">` : ''}
-      ${e.op === 'addPoint' || e.op === 'addChapter' ? `<p style="margin-top:12px">新知识点会排进${selfPaced() ? '路径' : '计划'}。讲义和题目在你学到它时由 Claude 生成。</p>` : ''}
+      ${e.op === 'addPoint' || e.op === 'addChapter' ? `<p style="margin-top:12px">新知识点会排进${selfPaced() ? '路径' : '计划'}。讲义和题目在你学到它时由 AI 老师生成。</p>` : ''}
       <div class="acts"><button class="btn" data-a="closemodal">取消</button><button class="btn primary" data-a="syleditok">${e.op.startsWith('add') ? '添加' : '保存'}</button></div></div>`;
   } else if (m.type === 'pace') {
     inner = paceDialog();
@@ -1802,7 +1806,8 @@ const A = {
     U.modal = null; U.setId = null; U.lessonId = null; U.learnQueue = null; U.showSetup = false; U.reviewing = false; U.idx = {}; U.planSel = null; U.kpOpen = null; U.kpEdit = false; U.view = 'today';
     act('archiveTopic', {}).then(ok => ok && toast('主题已归档，可以在主题列表里恢复', 'archive'));
   },
-  bgtoggle: () => { const on = !D.agent.background?.enabled; act('setBackground', { enabled: on }).then(ok => ok && toast(on ? '后台 Claude 已开启' : '后台 Claude 已关闭')); },
+  bgtoggle: () => { const on = !D.agent.background?.enabled; act('setBackground', { enabled: on }).then(ok => ok && toast(on ? '后台运行已开启' : '后台运行已关闭')); },
+  bgagent: v => { U.bgModel = null; act('setBackground', { agent: v }); },
   bgretry: () => act('retryBackground'),
   showarch: () => { U.showArch = !U.showArch; render(); },
   unarchive: v => { U.pop = null; U.setId = null; U.lessonId = null; U.showSetup = false; U.reviewing = false; U.idx = {}; U.planSel = null; U.kpOpen = null; U.kpEdit = false; U.view = 'today'; act('archiveTopic', { id: v, archived: false }).then(ok => ok && toast('主题已恢复')); },
@@ -1902,9 +1907,9 @@ const A = {
   openlesson: v => { U.view = 'learn'; U.lessonId = v; U.pop = null; U.drawer = false; if (!U.learnQueue?.includes(v)) U.learnQueue = null; act('requestLesson', { kpId: v }).then(() => { render(true); document.querySelector('.main')?.scrollTo(0, 0); }); },
   lessonlist: () => { U.lessonId = null; U.learnQueue = null; render(true); },
   learnfirst: () => { const q = learnTodo(); if (!q.length) return; U.learnQueue = q; A.openlesson(q[0]); },
-  lessonask: v => act('requestLesson', { kpId: U.lessonId, ask: trString(v) }).then(ok => ok && toast('已告诉 Claude，重写好后会自动更新', 'spark')),
-  // 发给 Claude 的是一句固定的话：出错信息是小组件自己报的（不可信），只显示在页面上，不写进给 Claude 的指令
-  widgetredo: () => { const kp = U.lessonId; if (U.werr) delete U.werr[kp]; act('requestLesson', { kpId: kp, ask: 'The interactive widget in this lesson failed to run in the browser. Fix it, or replace it with a simpler widget or a diagram.' }).then(ok => ok && toast('已告诉 Claude，重写好后会自动更新', 'spark')); },
+  lessonask: v => act('requestLesson', { kpId: U.lessonId, ask: trString(v) }).then(ok => ok && toast('已告诉 AI 老师，重写好后会自动更新', 'spark')),
+  // 发给 AI 老师的是一句固定的话：出错信息是小组件自己报的（不可信），只显示在页面上，不写进给 AI 老师的指令
+  widgetredo: () => { const kp = U.lessonId; if (U.werr) delete U.werr[kp]; act('requestLesson', { kpId: kp, ask: 'The interactive widget in this lesson failed to run in the browser. Fix it, or replace it with a simpler widget or a diagram.' }).then(ok => ok && toast('已告诉 AI 老师，重写好后会自动更新', 'spark')); },
   videogen: () => act('requestVideo', { kpId: U.lessonId }),
   videocancel: () => act('cancelVideo', { kpId: U.lessonId }),
   videodismiss: () => act('dismissVideoError', { kpId: U.lessonId }),
@@ -1965,7 +1970,7 @@ const A = {
     render();
   },
   srcstart: () => act('startFromSources').then(ok => { if (ok) { U.view = 'today'; openPanel(true); render(); } }),
-  srcplan: () => act('planFromSources').then(ok => { if (ok) { toast('已请 Claude 根据资料补充知识点', 'spark'); openPanel(true); } }),
+  srcplan: () => act('planFromSources').then(ok => { if (ok) { toast('已请 AI 老师根据资料补充知识点', 'spark'); openPanel(true); } }),
   viewsrc: async v => {
     const m = /^q:([^/]+)\/(.+)$/.exec(v || ''), l = /^l:(.+):(\d+)$/.exec(v || '');
     U.modal = { type: 'source', res: null }; render();
@@ -2010,10 +2015,17 @@ function syncInput(t) {
     if (v > 0) { U.cfg.count = v; const s = document.getElementById('goSum'); if (s) s.textContent = `将生成 ${v} 道题`; document.querySelectorAll('.seg button[data-k="count"]').forEach(b => b.classList.remove('on')); }
   }
 }
-document.addEventListener('input', e => syncInput(e.target));
+/** 后台用的模型：改完（回车或点到别处）才保存；服务不认的名字会提示，输入框恢复原样。 */
+function saveBgModel(v) {
+  U.bgModel = null;
+  if (v.trim() === (D.agent.background?.model || '')) return render();
+  act('setBackground', { agent: D.agent.background.agent, model: v.trim() }).then(ok => ok && toast(v.trim() ? '模型已更换' : '已改回默认模型'));
+}
+document.addEventListener('input', e => { if (e.target.id === 'bgModel') U.bgModel = e.target.value; else syncInput(e.target); });
 document.addEventListener('change', e => {
   const t = e.target;
-  if (t.id === 'countInput') render();
+  if (t.id === 'bgModel') saveBgModel(t.value);
+  else if (t.id === 'countInput') render();
   else if (t.id === 'ntLang') U.nt.lang = t.value;
   else if (t.id === 'tdPlacement') U.td.placement = t.checked;
   else if (t.id === 'pdDaily' || t.id === 'pdDeadline') U.pd.kind = t.id === 'pdDaily' ? 'daily' : 'deadline';
@@ -2032,6 +2044,7 @@ document.addEventListener('keydown', e => {
     if (ime) return;
     if (t.id === 'chatInput' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); A.send(); }
     else if (t.id === 'shortInput' && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit(); }
+    else if (t.id === 'bgModel' && e.key === 'Enter') { e.preventDefault(); t.blur(); }
     else if (t.id === 'countInput' && e.key === 'Enter') { t.blur(); render(); }
     else if (t.id === 'timerInput' && e.key === 'Enter') { e.preventDefault(); A.timerstart('custom'); }
     else if (t.id === 'ntTitle' && e.key === 'Enter') { e.preventDefault(); A.createtopic(); }

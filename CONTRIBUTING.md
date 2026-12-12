@@ -9,8 +9,8 @@ Bug reports, questions and ideas are all welcome as [issues](https://github.com/
 For a bug, please include:
 
 - what you did, what you expected, and what happened instead;
-- your operating system, Node version (`node -v`) and Claude Code version (`claude --version`);
-- anything relevant from the terminal, or from `.folo/background.log` in your study folder if Background Claude was involved.
+- your operating system, Node version (`node -v`) and the AI tool you use with its version (for example `claude --version` or `codex --version`);
+- anything relevant from the terminal, or from `.folo/background.log` in your study folder if background mode was involved.
 
 Please remove anything private (paths, study content, tokens) before posting.
 
@@ -28,7 +28,7 @@ Do not report security problems in a public issue. See [SECURITY.md](SECURITY.md
 
 # 参与方式
 
-欢迎用 [issue](https://github.com/ZezhongLi/folo/issues) 报告问题、提问或提建议，中文英文都可以。报告问题时请写上操作步骤、预期和实际的结果、操作系统、Node 和 Claude Code 的版本，并去掉私人信息。
+欢迎用 [issue](https://github.com/ZezhongLi/folo/issues) 报告问题、提问或提建议，中文英文都可以。报告问题时请写上操作步骤、预期和实际的结果、操作系统、Node 和你用的 AI 工具的版本，并去掉私人信息。
 
 这个项目目前不接受 pull request，收到的会直接关闭。有修复思路请写在 issue 里。你可以在 [MIT 许可](LICENSE)下自由 fork 和修改。
 

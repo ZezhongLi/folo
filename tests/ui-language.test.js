@@ -75,7 +75,7 @@ function sweep(page, state, label, found) {
     for (const [stage, attempts] of [['script', 0], ['render', 1], ['render', 2], ['check', 1]]) video(`${stage} ${attempts}`, on, { status: 'generating', stage, chapter: 2, total: 5, attempts });
     video('failed', on, { status: 'failed', error: '渲染了 4 次都没有成功：NameError: name is not defined' });
     video('failed, no Manim', on, { status: 'failed', error: '本机没有装 Manim，不能生成视频。' });
-    video('failed, no sandbox', on, { status: 'failed', error: '这台电脑上没有沙盒，后台 Claude 不能渲染视频。在终端里运行 /learn 后再试。' });
+    video('failed, no sandbox', on, { status: 'failed', error: '这台电脑上没有沙盒，后台运行时不能渲染视频。在终端里运行 /learn 后再试。' });
     video('failed, nothing made', on, { status: 'failed', error: 'Agent 没有做出视频' });
     video('ready', on, { status: 'ready', ...made });
     video('ready, last try failed', on, { status: 'failed', error: '已取消', ...made });
@@ -279,18 +279,19 @@ test('english UI: no Chinese is left on any screen of an all-English topic', asy
   await b.act('archiveTopic', {});
   await snap('one archived topic');
 
-  // 后台 Claude 的各种状态（文字来自 server/background.js）
+  // 后台运行的各种状态（文字来自 server/agents.js）
   const base = await b.state();
-  const { MSG: msgs } = await import('../server/background.js');
-  const kinds = ['missing', 'login', 'limit', 'apikey', 'crash', 'timeout'];
+  const { AGENTS, agentMessage } = await import('../server/agents.js');
+  const agents = Object.values(AGENTS).map((a, i) => ({ id: a.id, label: a.label, installed: i === 0 }));
+  const errors = Object.values(AGENTS).flatMap(a => ['missing', 'login', 'limit', 'apikey', 'crash', 'timeout', 'model'].flatMap(kind => [{ kind, message: agentMessage(a, kind) }, { kind, message: agentMessage(a, kind, { model: 'some-model' }) }]));
   for (const [status, kind, bg] of [
     ['standby', null, { enabled: true, running: false, starting: false, error: null, retryInSec: 0 }],
     ['busy', 'background', { enabled: true, running: true, starting: true, error: null, retryInSec: 0 }],
     ['online', 'background', { enabled: true, running: true, starting: false, error: null, retryInSec: 0 }],
     ['online', 'terminal', { enabled: true, running: false, starting: false, error: null, retryInSec: 0 }],
-    ...kinds.flatMap(k => [[ 'offline', null, { enabled: true, running: false, starting: false, error: { kind: k, message: msgs[k] || k }, retryInSec: 45 }], ['offline', null, { enabled: true, running: false, starting: false, error: { kind: k, message: msgs[k] || k }, retryInSec: 600 }]]),
+    ...errors.flatMap(error => [45, 600].map(retryInSec => ['offline', null, { enabled: true, running: false, starting: false, error, retryInSec }])),
   ]) {
-    const s = { ...base, agent: { ...base.agent, status, kind, queued: 2, task: status === 'busy' ? '正在启动后台 Claude' : '', background: bg } };
+    const s = { ...base, agent: { ...base.agent, status, kind, queued: 2, name: kind === 'background' ? 'Codex' : null, task: status === 'busy' ? '正在启动 Codex' : '', background: { ...bg, agent: 'claude', model: '', agents } } };
     page.run(`applyState(${JSON.stringify(s)}); U.view = 'today'; U.modal = null; U.pop = 'agent'; render();`);
     for (const x of leftovers(page.run('__html'), t2 => page.run(`trString(${JSON.stringify(t2)})`), allow)) note(found, x, `background ${status}/${kind}/${bg.error?.kind || ''}`);
   }
@@ -350,4 +351,28 @@ test('chinese UI: the same screens keep Chinese list punctuation', async () => {
   const page = loadPage('zh');
   assert.equal(page.run('SEP()'), '、');
   assert.equal(loadPage('en').run('SEP()'), ', ');
+});
+
+test('the page does not assume Claude: no screen names it unless it is the tool in use', async t => {
+  const b = await boot(t, 3, '2026-11-11');
+  for (const lang of ['zh', 'en']) for (const f of ['app.js', 'i18n.js', 'index.html']) assert.ok(!fs.readFileSync(path.join(HERE, '..', 'web', f), 'utf8').includes('Claude'), `${f} mentions Claude`);
+  await b.act('createTopic', { title: 'Bazel', language: 'en', explainLanguage: 'en' });
+  const base = await b.state();
+  const agents = [{ id: 'claude', label: 'Claude Code', installed: true }, { id: 'codex', label: 'Codex', installed: false }];
+  const page = loadPage('zh');
+  const show = agent => { page.run(`applyState(${JSON.stringify({ ...base, agent: { ...base.agent, ...agent } })}); U.view = 'today'; U.panel = true; U.modal = null; U.pop = 'agent'; render();`); return page.run('__html'); };
+  const bg = (o = {}) => ({ enabled: false, running: false, starting: false, error: null, retryInSec: 0, agent: 'claude', model: '', agents, ...o });
+  let html = show({ status: 'online', kind: 'terminal', name: 'Codex', background: bg() });
+  assert.match(html, /Codex · 终端会话/);
+  assert.match(html, /已连接 Codex/);
+  assert.ok(!html.includes('Claude'));
+  html = show({ status: 'online', kind: 'terminal', name: null, background: bg() });
+  assert.match(html, /已连接 AI 老师/);
+  html = show({ status: 'standby', kind: null, name: null, background: bg({ enabled: true, model: 'opus' }) });   // the picker does name the choices
+  assert.match(html, /data-a="bgagent" data-v="claude"/);
+  assert.match(html, /data-v="codex" disabled/);
+  assert.match(html, /id="bgModel" value="opus"/);
+  html = show({ status: 'online', kind: 'terminal', name: '<img src=x>', background: bg({ enabled: true, model: '"><img src=x>' }) });
+  assert.ok(!html.includes('<img src=x>'));
+  show({ status: 'online', kind: 'terminal', background: { enabled: true } });   // a page newer than the running service still draws
 });

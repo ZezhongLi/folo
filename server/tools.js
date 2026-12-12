@@ -126,7 +126,7 @@ export async function callLocal(app, name, args = {}, ctx = {}) {
   const t = BY_NAME[name];
   if (!t) throw new Error(`unknown tool: ${name}`);
   if ((t.local && !app.sources) || (t.video && !app.opts?.video)) throw new Error(`${name} is only available in the local version`);
-  app.touch(ctx.agentId);
+  app.touch(ctx.agentId, ctx.agentName);
   const out = t.wait || t.ctx ? await app[t.fn](args || {}, ctx) : app[t.fn](args || {});
   app.touch(ctx.agentId);
   return out ?? { ok: true };

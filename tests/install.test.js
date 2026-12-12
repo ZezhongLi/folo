@@ -18,8 +18,35 @@ test('init from a checkout uses the program in place', t => {
   run(CLI, ['init', ws]);
   assert.equal(mcp(ws)[0], path.join(fs.realpathSync(REPO), 'server', 'index.js'));
   assert.deepEqual(mcp(ws).slice(1), ['--workspace', ws]);
-  for (const f of ['folo.json', 'CLAUDE.md', '.gitignore', '.claude/settings.json', '.claude/skills/learn/SKILL.md']) assert.ok(fs.existsSync(path.join(ws, f)), f);
+  for (const f of ['folo.json', 'CLAUDE.md', '.gitignore', '.claude/settings.json', '.claude/skills/learn/SKILL.md', 'AGENTS.md', '.agents/skills/learn/SKILL.md', '.cursor/mcp.json', '.codex/config.toml']) assert.ok(fs.existsSync(path.join(ws, f)), f);
   assert.ok(JSON.parse(fs.readFileSync(path.join(ws, '.claude/settings.json'), 'utf8')).permissions.allow.includes('mcp__folo'));
+});
+
+test('init writes the Codex settings without touching what is already there', t => {
+  const ws = tmp(); t.after(() => fs.rmSync(ws, { recursive: true, force: true }));
+  const file = path.join(ws, '.codex', 'config.toml');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const mine = 'model = "x"\n\n[mcp_servers.other]\ncommand = "o"\n\n[mcp_servers.folo]\ncommand = "old"\n\n[mcp_servers.folo.env]\nA = "1"\n\n[[hooks]]\nname = "keep"\n';
+  fs.writeFileSync(file, mine);
+  run(CLI, ['init', ws]);
+  const once = fs.readFileSync(file, 'utf8');
+  for (const keep of ['model = "x"', '[mcp_servers.other]\ncommand = "o"', '[[hooks]]\nname = "keep"']) assert.ok(once.includes(keep), keep);
+  assert.ok(!once.includes('"old"') && !once.includes('A = "1"'));
+  assert.equal(once.split('[mcp_servers.folo]').length, 2);
+  assert.match(once, /tool_timeout_sec = 900/);
+  assert.ok(once.includes(JSON.stringify(['--workspace', ws]).slice(1, -1)));
+  run(CLI, ['init', ws]);
+  assert.equal(fs.readFileSync(file, 'utf8'), once);   // running it again changes nothing
+});
+
+test('install puts the skill where Claude Code and where the other tools look', t => {
+  const home = tmp(); t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const env = { HOME: home, FOLO_HOME: path.join(home, '.folo', 'app') };
+  delete env.CLAUDE_CONFIG_DIR;
+  const out = execFileSync(process.execPath, [CLI, 'install', '--install'], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
+  const [a, b] = ['.claude', '.agents'].map(d => fs.readFileSync(path.join(home, d, 'skills', 'learn', 'SKILL.md'), 'utf8'));
+  assert.equal(a, b);
+  assert.match(out, /\$learn/);
 });
 
 test('init --install copies the program to FOLO_HOME and points the workspace there', t => {

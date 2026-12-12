@@ -1,4 +1,4 @@
-// 后台 Claude：用一个假的 claude 可执行文件（tests/fixtures/fake-claude.mjs）代替真的，不会调用任何模型。
+// 后台运行：用假的 claude 和 codex 可执行文件（tests/fixtures/fake-*.mjs）代替真的，不会调用任何模型。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -6,11 +6,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { childEnv } from '../server/background.js';
+import { AGENTS, childEnv, cleanModel } from '../server/agents.js';
+import { agentName } from '../server/util.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, '..', 'server', 'index.js');
 const STUB = path.join(HERE, 'fixtures', 'fake-claude.mjs');
+const CODEX = path.join(HERE, 'fixtures', 'fake-codex.mjs');
+const NONE = path.join(os.tmpdir(), 'no-such-agent-binary');
 const PORT = 48000 + Math.floor(Math.random() * 500);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -22,8 +25,8 @@ async function boot(t, n, env = {}) {
   fs.writeFileSync(logFile, '');
   const child = spawn(process.execPath, [SERVER, '--workspace', ws, '--port', String(port), '--http-only'], {
     stdio: ['ignore', 'ignore', 'pipe'],
-    env: { ...process.env, HOME: ws, FOLO_VIDEO: 'off', FOLO_CLAUDE_CMD: STUB, FOLO_STUB_LOG: logFile, FOLO_STUB_MODE_FILE: modeFile, FOLO_BG_GRACE_MS: '100', FOLO_BG_IDLE_SEC: '1', FOLO_BG_BACKOFF_MS: '700', FOLO_BG_KILL_AFTER_MS: '500',
-      ANTHROPIC_API_KEY: 'sk-should-never-reach-the-child', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDECODE: '1', CLAUDE_CODE_OAUTH_TOKEN: 'subscription-token', ...env },
+    env: { ...process.env, HOME: ws, FOLO_VIDEO: 'off', FOLO_CLAUDE_CMD: STUB, FOLO_CODEX_CMD: NONE, CODEX_HOME: path.join(ws, 'codex-home'), FOLO_STUB_LOGIN_FILE: path.join(ws, 'stub.login'), FOLO_STUB_LOG: logFile, FOLO_STUB_MODE_FILE: modeFile, FOLO_BG_GRACE_MS: '100', FOLO_BG_IDLE_SEC: '1', FOLO_BG_BACKOFF_MS: '700', FOLO_BG_KILL_AFTER_MS: '500',
+      ANTHROPIC_API_KEY: 'sk-should-never-reach-the-child', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDECODE: '1', OPENAI_API_KEY: 'sk-nor-this-one', CODEX_API_KEY: 'sk-nor-this', CODEX_THREAD_ID: 't', CLAUDE_CODE_OAUTH_TOKEN: 'subscription-token', ...env },
   });
   t.after(() => { child.kill(); fs.rmSync(ws, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${port}`;
@@ -49,8 +52,8 @@ async function boot(t, n, env = {}) {
 }
 
 test('child environment: API-key and host-session variables are removed, the subscription token stays', () => {
-  const env = childEnv({ PATH: '/bin', ANTHROPIC_API_KEY: 'k', ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_BASE_URL: 'u', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1', CLAUDE_CODE_USE_FOUNDRY: '1', ANTHROPIC_PROFILE: 'p', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'sub', HOME: '/h' });
-  assert.deepEqual(Object.keys(env).sort(), ['CLAUDE_CODE_OAUTH_TOKEN', 'HOME', 'MCP_TOOL_TIMEOUT', 'PATH']);
+  const env = childEnv({ PATH: '/bin', ANTHROPIC_API_KEY: 'k', ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_BASE_URL: 'u', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDE_CODE_USE_VERTEX: '1', CLAUDE_CODE_USE_FOUNDRY: '1', ANTHROPIC_PROFILE: 'p', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'sub', OPENAI_API_KEY: 'k', OPENAI_BASE_URL: 'u', CODEX_API_KEY: 'k', CODEX_THREAD_ID: 't', CODEX_SANDBOX: 's', CODEX_HOME: '/c', HOME: '/h' });
+  assert.deepEqual(Object.keys(env).sort(), ['CLAUDE_CODE_OAUTH_TOKEN', 'CODEX_HOME', 'HOME', 'MCP_TOOL_TIMEOUT', 'PATH']);
 });
 
 test('off by default; when on, a pending request starts one background run that produces questions and exits when idle', async t => {
@@ -174,7 +177,7 @@ test('a crash puts the event back in the queue, says so, and backs off instead o
   await b.act('createTopic', { title: 'Math' });
   let st = await b.until(s => s.agent.background.error, 'first failure');
   assert.equal(st.agent.background.error.kind, 'crash');
-  assert.match(st.agent.background.error.message, /后台 Claude/);
+  assert.match(st.agent.background.error.message, /^Claude Code 没有处理完就退出了/);
   assert.equal(st.agent.status, 'offline');            // not "standby": the page must not promise an answer
   assert.ok(st.agent.background.retryInSec >= 1);
   assert.deepEqual(st.pending.map(e => e.status), ['pending']);   // back in the queue
@@ -213,24 +216,164 @@ test('not logged in, usage limit, missing command and an API-key setup are repor
   await sleep(900);
   assert.equal(b.starts().length, 1);
 
+  b.mode('expired');                                    // signed in once, but the sign-in has run out
+  await b.act('retryBackground');
+  await b.until(() => b.starts().length === 2, 'second start');
+  st = await b.until(s => s.agent.background.error, 'expired login');
+  assert.equal(st.agent.background.error.kind, 'login');
+
   b.mode('limit');
   await b.act('retryBackground');
   st = await b.until(s => s.agent.background.error?.kind === 'limit', 'limit failure');
-  assert.equal(b.starts().length, 2);
+  assert.equal(b.starts().length, 3);
 
   // 设置里配了 apiKeyHelper：根本不启动
   fs.mkdirSync(path.join(b.ws, '.claude'), { recursive: true });
   fs.writeFileSync(path.join(b.ws, '.claude', 'settings.json'), JSON.stringify({ apiKeyHelper: '/bin/key.sh' }));
   await b.act('retryBackground');
   st = await b.until(s => s.agent.background.error?.kind === 'apikey', 'api key refusal');
-  assert.equal(b.starts().length, 2);
+  assert.equal(b.starts().length, 3);
   fs.rmSync(path.join(b.ws, '.claude'), { recursive: true });
 
   // 命令不存在
-  const c = await boot(t, 5, { FOLO_CLAUDE_CMD: path.join(os.tmpdir(), 'no-such-claude-binary') });
+  const c = await boot(t, 5, { FOLO_CLAUDE_CMD: NONE });
   await c.act('setBackground', { enabled: true });
   await c.act('createTopic', { title: 'Math' });
   st = await c.until(s => s.agent.background.error, 'missing command');
   assert.equal(st.agent.background.error.kind, 'missing');
   assert.equal(st.pending.length, 1);
+});
+
+test('Codex can be the background agent: locked down to Folo tools, with its own model, and switching back and forth works', async t => {
+  const b = await boot(t, 6, { FOLO_CODEX_CMD: CODEX, FOLO_BG_IDLE_SEC: '30' });
+  fs.mkdirSync(path.join(b.ws, 'codex-home'));
+  fs.writeFileSync(path.join(b.ws, 'codex-home', 'config.toml'), 'model = "gpt-mine"\nmodel_reasoning_effort = "high"\n\n[mcp_servers.other]\ncommand = "x"\nmodel = "not-this"\n');
+  let st = await b.state();
+  assert.deepEqual(st.agent.background.agents, [{ id: 'claude', label: 'Claude Code', installed: true }, { id: 'codex', label: 'Codex', installed: true }]);
+  assert.equal(st.agent.background.agent, 'claude');   // nothing chosen yet: the first installed one
+  assert.equal(st.agent.background.enabled, false);
+
+  st = (await b.act('setBackground', { agent: 'codex' })).state;
+  assert.equal(st.agent.background.agent, 'codex');
+  assert.equal(st.agent.background.enabled, false);    // choosing does not switch it on
+  await b.act('setBackground', { enabled: true });
+  await b.act('createTopic', { title: 'Math' });
+  st = await b.until(s => s.syllabus && s.agent.status === 'online', 'codex handled topic.create');
+  assert.equal(st.agent.kind, 'background');
+  assert.equal(st.agent.name, 'Codex');
+  const first = b.starts()[0];
+  assert.equal(first.agent, 'codex');
+  assert.equal(first.exec, true);
+  assert.equal(first.last, '-');                        // the prompt goes in on stdin
+  assert.equal(first.promptHasSkill, true);
+  assert.equal(first.sandbox, 'read-only');
+  assert.equal(first.ignoreConfig, true);               // the learner's other MCP servers stay out
+  for (const f of ['shell_tool', 'unified_exec', 'apps', 'plugins']) assert.ok(first.disabled.includes(f), f);
+  assert.equal(first.tools, 18);
+  assert.ok(first.timeout >= 600);                      // Codex gives a tool 60 seconds by default; wait_for_event needs minutes
+  assert.equal(first.model, 'gpt-mine');                // from the learner's own Codex settings
+  assert.equal(first.effort, '"high"');
+  assert.deepEqual(first.billingEnv, []);
+
+  // 换模型、换 AI 工具：正在跑的那个退出，下一个请求由新的来做
+  await b.act('setBackground', { model: 'gpt-other' });
+  await b.until(s => !s.agent.background.running, 'old run told to stop');
+  assert.equal(b.log().findLast(l => l.type === 'shutdown').reason, 'switched');
+  await b.act('chat', { text: 'one' });
+  await b.until(s => s.assistant.some(m => /reply from bg-2/.test(m.text)), 'reply from the new model');
+  assert.equal(b.starts()[1].model, 'gpt-other');
+  await b.act('setBackground', { agent: 'claude', model: 'opus' });
+  await b.act('chat', { text: 'two' });
+  st = await b.until(s => s.assistant.some(m => /reply from bg-3/.test(m.text)), 'reply from claude');
+  assert.equal(b.starts()[2].agent, 'claude');
+  assert.equal(b.starts()[2].model, 'opus');
+  // 每个 AI 工具记着自己的模型；留空就回到默认
+  st = (await b.act('setBackground', { agent: 'codex' })).state;
+  assert.equal(st.agent.background.model, 'gpt-other');
+  st = (await b.act('setBackground', { model: '' })).state;
+  assert.equal(st.agent.background.model, '');
+  for (const bad of [{ agent: 'nope' }, { agent: '__proto__' }, { model: '--dangerously-bypass' }, { model: 'a b' }, { model: 'x"; y' }]) await assert.rejects(b.act('setBackground', bad), /不认识/);
+});
+
+test('Codex: API-key sign-in, no sign-in, limits and a wrong model are reported; what the learner writes is not mistaken for an error', async t => {
+  const b = await boot(t, 7, { FOLO_CLAUDE_CMD: NONE, FOLO_CODEX_CMD: CODEX });
+  const login = x => fs.writeFileSync(path.join(b.ws, 'stub.login'), x);
+  const fails = async (kind, re) => { const st = await b.until(s => s.agent.background.error?.kind === kind, kind); assert.match(st.agent.background.error.message, re); };
+  login('Logged in using an API key - sk-***');
+  await b.act('setBackground', { enabled: true });      // claude is not on this computer → codex
+  await b.act('createTopic', { title: 'Math' });
+  await fails('apikey', /^Codex 配置了 API Key/);
+  login('Not logged in');
+  await b.act('retryBackground');
+  await fails('login', /codex login/);
+  assert.equal(b.starts().length, 0);                   // neither started anything
+  login('');
+  b.mode('limit');
+  await b.act('retryBackground');
+  await fails('limit', /^Codex 的用量额度/);
+  b.mode('badmodel');
+  await b.act('setBackground', { model: 'nope-1' });
+  await fails('model', /「nope-1」/);
+  b.mode('misleading');                                 // a tool result that merely talks about limits and logins
+  await b.act('retryBackground');
+  await fails('crash', /^Codex 没有处理完/);
+});
+
+test('Codex: a default model in the learner\'s own settings that does not work is skipped, without showing an error', async t => {
+  const b = await boot(t, 10, { FOLO_CODEX_CMD: CODEX, FOLO_BG_IDLE_SEC: '30' });
+  fs.mkdirSync(path.join(b.ws, 'codex-home'));
+  fs.writeFileSync(path.join(b.ws, 'codex-home', 'config.toml'), 'model = "gpt-mine"\n');
+  b.mode('badown');
+  await b.act('setBackground', { agent: 'codex', enabled: true });
+  await b.act('createTopic', { title: 'Math' });
+  const st = await b.until(s => s.syllabus || s.agent.background.error, 'handled on the second try');
+  assert.equal(st.agent.background.error, null);
+  assert.deepEqual(b.starts().map(x => x.model), ['gpt-mine', null]);
+});
+
+test('the page learns which tool is connected; model names and agent names are read strictly', async t => {
+  const b = await boot(t, 8);
+  const call = agentName => fetch(`http://127.0.0.1:${b.port}/agent/call`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tool: 'get_context', args: {}, agentId: 'mcp-x', agentName }) });
+  assert.equal((await b.state()).agent.name, null);
+  await call('codex-mcp-client');
+  assert.equal((await b.state()).agent.name, 'Codex');
+  await b.release('mcp-x');
+  assert.equal((await b.state()).agent.name, null);
+  await call({ not: 'a string' });
+  assert.equal((await b.state()).agent.name, null);
+  for (const [raw, shown] of [['claude-code', 'Claude Code'], ['claude-ai', 'Claude'], ['cursor-vscode', 'Cursor'], ['opencode', 'OpenCode'], ['my <b>tool</b>', 'my btoolb'], ['', '']]) assert.equal(agentName(raw), shown);
+  for (const ok of ['opus', 'gpt-6-astra', 'ollama/qwen3:8b', 'claude-opus-5-5[1m]', '']) assert.equal(cleanModel(` ${ok} `), ok);
+  for (const bad of ['-m', '--x', 'a b', 'a"b', 'a\nb', 'a;b', 'x'.repeat(200)]) assert.equal(cleanModel(bad), null);
+  const { args } = AGENTS.codex.launch({ prompt: 'p', mcp: { command: 'node', args: ['a b', '学'], env: { FOLO_AGENT_ID: 'bg-1' } }, tools: ['get_context'], model: 'ollama/qwen3', env: {}, root: '/w' });
+  assert.ok(args.join(' ').includes('--oss --local-provider ollama -m qwen3'));
+  assert.ok(args.includes('mcp_servers.folo.args=["a b","学"]'));
+});
+
+test('a service started over MCP knows the tool from its clientInfo', async t => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'folo-bg-'));
+  const port = PORT + 9 * 30;
+  const child = spawn(process.execPath, [SERVER, '--workspace', ws, '--port', String(port)], { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, HOME: ws, FOLO_VIDEO: 'off' } });
+  t.after(() => { child.kill(); fs.rmSync(ws, { recursive: true, force: true }); });
+  let out = ''; child.stdout.on('data', d => { out += d; });
+  const send = m => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+  send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex-mcp-client', version: '1' } } });
+  send({ id: 2, method: 'tools/call', params: { name: 'get_context', arguments: {} } });
+  for (let i = 0; i < 60 && !/"id":2/.test(out); i++) await sleep(100);
+  const st = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
+  assert.equal(st.agent.name, 'Codex');
+  assert.equal(st.agent.kind, 'terminal');
+});
+
+test('an AI tool that kills its MCP process does not leave the request it was working on stuck', async t => {
+  const b = await boot(t, 11);
+  await b.act('createTopic', { title: 'Math' });
+  const child = spawn(process.execPath, [SERVER, '--workspace', b.ws, '--port', String(b.port)], { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, HOME: b.ws, FOLO_VIDEO: 'off' } });
+  t.after(() => child.kill('SIGKILL'));
+  let out = ''; child.stdout.on('data', d => { out += d; });
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'wait_for_event', arguments: {} } }) + '\n');
+  await b.until(s => s.pending[0]?.status === 'processing', 'the terminal session has the request');
+  child.kill('SIGTERM');
+  const st = await b.until(s => s.pending[0]?.status === 'pending', 'the request is back in the queue');
+  assert.equal(st.agent.status, 'offline');
+  assert.match(out, /topic\.create/);
 });

@@ -68,7 +68,7 @@ export function demoLessonEn(kpId, title) {
     sections: [
       { kind: 'oneliner', text: 'In Python a variable is a **name** attached to an object. `b = a` copies nothing; it attaches a second name.', why: '"I changed one and the other changed too" is the most common surprise for people new to Python.' },
       { kind: 'concept', blocks: [
-        { type: 'callout', tone: 'tip', text: 'Demo mode: every point shows this same sample lesson. With the real Claude connected, each point gets a lesson written for you.' },
+        { type: 'callout', tone: 'tip', text: 'Demo mode: every point shows this same sample lesson. With a real AI tool connected, each point gets a lesson written for you.' },
                 { type: 'text', text: 'An assignment binds the object on the right to the name on the left. When there is only one object, a change made through any of its names is seen through all of them.' },
         { type: 'diagram', svg: SVG, caption: 'Left: after b = a there is still one list. Right: only copy() makes a second one.' },
         { type: 'widget', html: WIDGET, caption: 'Pick how b is assigned, then press b.append(…) and watch whether a changes.', fallback: 'After b = a, changing b changes a. After b = a.copy(), it does not.' },

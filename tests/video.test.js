@@ -100,7 +100,7 @@ test('request → script → render → check the frames → ready; the page see
   const { app, video } = mkApp(t);
   assert.deepEqual(app.state('', KP).video, { available: true, tex: false, sandbox: true, voice: null });
   assert.deepEqual(app.state('', KP).videos, {});
-  assert.throws(() => act(app, 'requestVideo', { kpId: 'lists.slicing' }), /先让 Claude 写好这份讲义/);
+  assert.throws(() => act(app, 'requestVideo', { kpId: 'lists.slicing' }), /先让 AI 老师写好这份讲义/);
   assert.throws(() => act(app, 'requestVideo', { kpId: 'nope' }), /知识点不存在/);
 
   act(app, 'requestVideo', { kpId: KP });

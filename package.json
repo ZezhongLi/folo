@@ -1,7 +1,7 @@
 {
   "name": "folo",
   "version": "0.1.0",
-  "description": "Folo: a local AI study system. Claude Code writes the questions and explains; you answer and ask in the browser; all data stays in a local folder",
+  "description": "Folo: a local AI study system. Your AI tool (Claude Code, Codex and others) writes the questions and explains; you answer and ask in the browser; all data stays in a local folder",
   "type": "module",
   "bin": {
     "folo": "bin/folo.js"

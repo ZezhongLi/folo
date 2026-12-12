@@ -1,4 +1,4 @@
-// 本机（Node）用的 App：把 Node 的文件系统、后台 Claude、语音检测、资料读取和视频渲染接到 app.js 上。
+// 本机（Node）用的 App：把 Node 的文件系统、后台运行、语音检测、资料读取和视频渲染接到 app.js 上。
 import fs from 'node:fs';
 import { App as BaseApp, BROWSER_ACTIONS } from './app.js';
 import { Background } from './background.js';

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // folo 命令行：
 //   folo init [目录]    把一个文件夹初始化成学习工作区（写入 .mcp.json、/learn 技能等）
-//   folo serve [目录]   只启动浏览器界面（不带 Agent；Claude Code 之后可以附着上来）
-//   folo demo [目录]    用内置的模拟 Agent 体验完整流程（不需要 Claude）
-//   folo install        安装程序和全局的 /learn 技能：之后在任何 Claude Code 会话里都能输入 /learn
+//   folo serve [目录]   只启动浏览器界面（不带 Agent；Claude Code、Codex 等之后可以附着上来）
+//   folo demo [目录]    用内置的模拟 Agent 体验完整流程（不需要装任何 AI 工具）
+//   folo install        安装程序和全局的 /learn 技能：之后在 Claude Code、Codex 等 AI 工具里都能用
 //   folo where          查看学习数据存放在哪里（还没设置时，技能会先问用户）
 //   folo setup <目录>   设置学习数据的存放位置
 //   folo call <工具> [JSON]   通过命令行调用 Agent 工具（没有 MCP 的会话用这个；JSON 也可以从标准输入传入）
@@ -66,6 +66,32 @@ function mergeJson(file, patch) {
   fs.writeFileSync(file, JSON.stringify(out, null, 2) + '\n');
 }
 
+// 技能放两处：.claude（Claude Code）和 .agents（Codex、OpenCode、Gemini CLI、Cursor 等共用的位置）
+const SKILL_DIRS = ['.claude', '.agents'];
+const skillText = () => fs.readFileSync(path.join(HOME, 'templates', 'skill', 'SKILL.md'), 'utf8').replaceAll('{{FOLO}}', `node "${path.join(HOME, 'bin', 'folo.js')}"`);
+
+/** 在 Codex 的 config.toml 里写入（或更新）folo 这一段，其他内容原样保留。 */
+function mergeCodex(file, { command, args }) {
+  let cur = '';
+  try { cur = fs.readFileSync(file, 'utf8'); } catch { /* 新文件 */ }
+  let mine = false;
+  const rest = cur.split('\n').filter(line => {
+    const head = /^\s*\[+\s*([^\]]+?)\s*\]/.exec(line);
+    if (head) mine = head[1] === 'mcp_servers.folo' || head[1].startsWith('mcp_servers.folo.');
+    return !mine;
+  }).join('\n').trimEnd();
+  const block = [
+    '[mcp_servers.folo]',
+    `command = ${JSON.stringify(command)}`,
+    `args = ${JSON.stringify(args)}`,
+    'startup_timeout_sec = 30',
+    'tool_timeout_sec = 900   # wait_for_event blocks for minutes; the default of 60 seconds is too short',
+    'default_tools_approval_mode = "approve"   # Folo\'s own tools only',
+  ].join('\n');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${rest ? rest + '\n\n' : ''}${block}\n`);
+}
+
 function init(dir, { quiet = false } = {}) {
   const ws = path.resolve(expand(dir || '.'));
   const installed = TRANSIENT || WANT_INSTALL ? installApp() : null;
@@ -74,19 +100,23 @@ function init(dir, { quiet = false } = {}) {
   for (const [from, to] of [[OLD + '.json', 'folo.json'], ['.' + OLD, '.folo']]) {
     if (fs.existsSync(path.join(ws, from)) && !fs.existsSync(path.join(ws, to))) fs.renameSync(path.join(ws, from), path.join(ws, to));
   }
-  mergeJson(path.join(ws, '.mcp.json'), c => { const { [OLD]: _old, ...servers } = c.mcpServers || {}; return ({ ...c, mcpServers: { ...servers, folo: { command: 'node', args: [SERVER, '--workspace', ws] } } }); });
+  // 每个 AI 工具从自己的文件里读 MCP 配置：.mcp.json（Claude Code 等）、.cursor/mcp.json（Cursor）、.codex/config.toml（Codex）
+  const server = { command: 'node', args: [SERVER, '--workspace', ws] };
+  for (const f of [['.mcp.json'], ['.cursor', 'mcp.json']]) mergeJson(path.join(ws, ...f), c => { const { [OLD]: _old, ...servers } = c.mcpServers || {}; return ({ ...c, mcpServers: { ...servers, folo: server } }); });
+  mergeCodex(path.join(ws, '.codex', 'config.toml'), server);
   mergeJson(path.join(ws, '.claude', 'settings.json'), c => {
     const allow = new Set([...(c.permissions?.allow || []).filter(x => x !== 'mcp__' + OLD), 'mcp__folo', 'Bash(open http://127.0.0.1:*)', 'Bash(python3:*)']);
     return { ...c, enableAllProjectMcpServers: true, permissions: { ...(c.permissions || {}), allow: [...allow] }, env: { ...(c.env || {}), MCP_TOOL_TIMEOUT: '900000' } };
   });
-  writeIfChanged(path.join(ws, '.claude', 'skills', 'learn', 'SKILL.md'), fs.readFileSync(path.join(HOME, 'templates', 'skill', 'SKILL.md'), 'utf8').replaceAll('{{FOLO}}', `node "${path.join(HOME, 'bin', 'folo.js')}"`));
-  writeIfChanged(path.join(ws, 'CLAUDE.md'), fs.readFileSync(path.join(HOME, 'templates', 'CLAUDE.md'), 'utf8'), { keep: true });
+  for (const d of SKILL_DIRS) writeIfChanged(path.join(ws, d, 'skills', 'learn', 'SKILL.md'), skillText());
+  // 给 AI 看的说明：Claude Code 读 CLAUDE.md，其他的读 AGENTS.md，内容一样
+  for (const f of ['CLAUDE.md', 'AGENTS.md']) writeIfChanged(path.join(ws, f), fs.readFileSync(path.join(HOME, 'templates', 'AGENTS.md'), 'utf8'), { keep: true });
   if (fs.existsSync(path.join(ws, '.gitignore')) && fs.readFileSync(path.join(ws, '.gitignore'), 'utf8') === '.' + OLD + '/\n') fs.rmSync(path.join(ws, '.gitignore'));
   writeIfChanged(path.join(ws, '.gitignore'), '.folo/\n', { keep: true });
   if (!fs.existsSync(path.join(ws, 'folo.json'))) fs.writeFileSync(path.join(ws, 'folo.json'), JSON.stringify({ version: 1, currentTopic: null, port: 4317, uiLanguage: 'zh' }, null, 2) + '\n');
   if (quiet) return ws;
   if (installed) console.log(`Folo installed to: ${installed}`);
-  console.log(`Study folder ready: ${ws}\n\nTo start:\n  cd "${ws}"\n  claude\n  then type /learn\n\nTo upgrade, or after moving this folder: run the same init command again. Study data is not touched.`);
+  console.log(`Study folder ready: ${ws}\n\nTo start:\n  cd "${ws}"\n  claude        then type /learn\n  codex         then type $learn\n  (or any other AI tool with MCP or Agent Skills: say "start studying")\n\nTo upgrade, or after moving this folder: run the same init command again. Study data is not touched.`);
 }
 function run(dir, extra) {
   const ws = path.resolve(expand(dir || '.'));
@@ -97,7 +127,9 @@ function run(dir, extra) {
 // ---------- 全局技能：安装、首次设置、命令行调用工具 ----------
 function expand(p) { return p === '~' || p.startsWith('~/') ? path.join(os.homedir(), p.slice(1)) : p; }
 const CONFIG = process.env.FOLO_CONFIG ? path.resolve(process.env.FOLO_CONFIG) : path.join(os.homedir(), '.folo', 'config.json');
-const SKILLS_DIR = process.env.FOLO_SKILLS_DIR ? path.resolve(process.env.FOLO_SKILLS_DIR) : path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'skills');
+// 全局技能的位置：Claude Code 读 ~/.claude/skills；Codex、OpenCode、Gemini CLI 等读 ~/.agents/skills
+const GLOBAL_SKILLS = process.env.FOLO_SKILLS_DIR ? [path.resolve(process.env.FOLO_SKILLS_DIR)]
+  : [path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'skills'), path.join(os.homedir(), '.agents', 'skills')];
 const readConfig = () => { try { return JSON.parse(fs.readFileSync(CONFIG, 'utf8')); } catch { return {}; } };
 const isWorkspace = d => fs.existsSync(path.join(d, 'folo.json'));
 const out = obj => console.log(JSON.stringify(obj, null, 2));
@@ -139,11 +171,9 @@ function setup(dir) {
 }
 function installGlobal() {
   const app = TRANSIENT || WANT_INSTALL || SRC !== APP_DIR && !fs.existsSync(path.join(SRC, '.git')) ? installApp() : SRC;
-  let skill = fs.readFileSync(path.join(HOME, 'templates', 'skill', 'SKILL.md'), 'utf8').replaceAll('{{FOLO}}', `node "${path.join(HOME, 'bin', 'folo.js')}"`);
-  const dest = path.join(SKILLS_DIR, 'learn', 'SKILL.md');
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.writeFileSync(dest, skill);
-  console.log(`Folo is installed.\n  Program: ${app}\n  Skill: ${dest}\n\nType /learn in any Claude Code session (the command line or the Code tab of the desktop app) to start.\nThe first time, Claude asks where to keep your study data.\n\nTo upgrade: run the same install command again.`);
+  const dests = GLOBAL_SKILLS.map(d => path.join(d, 'learn', 'SKILL.md'));
+  for (const f of dests) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, skillText()); }
+  console.log(`Folo is installed.\n  Program: ${app}\n  Skill: ${dests.join('\n         ')}\n\nTo start:\n  Claude Code          Type /learn (the command line or the Code tab of the desktop app)\n  Codex                Type $learn\n  Other AI tools       Say "start studying" (any tool that reads ~/.agents/skills and can run commands)\nThe first time, it asks where to keep your study data.\n\nTo upgrade: run the same install command again.`);
 }
 
 async function ping(port) {
@@ -164,13 +194,19 @@ async function ensureServer(ws) {
   const child = spawn(process.execPath, [SERVER, '--workspace', ws, '--http-only'], { detached: true, stdio: 'ignore' });
   child.unref();
   for (let i = 0; i < 60 && !s; i++) { await new Promise(r => setTimeout(r, 150)); s = await findServer(ws); }
-  if (!s) throw new Error('Could not start the Folo service');
+  if (!s) throw new Error('Could not reach or start the Folo service on 127.0.0.1. If this command runs inside a sandbox, ask the user to allow it to run outside the sandbox, then try again.');
   return s;
 }
 async function readStdin() {
   if (process.stdin.isTTY) return '';
   let text = ''; for await (const c of process.stdin) text += c;
   return text;
+}
+/** 是从哪个 AI 工具里运行的：看它留在环境里的标记。只用来在页面上显示名字。 */
+function hostAgent(env = process.env) {
+  if (env.FOLO_AGENT_NAME) return env.FOLO_AGENT_NAME;
+  const has = re => Object.keys(env).some(k => re.test(k));
+  return has(/^CODEX_(THREAD_ID|SANDBOX|CI)/) ? 'Codex' : has(/^OPENCODE(_|$)/) ? 'OpenCode' : has(/^CURSOR_AGENT$/) ? 'Cursor' : has(/^GEMINI_CLI$/) ? 'Gemini CLI' : has(/^CLAUDECODE$/) ? 'Claude Code' : '';
 }
 async function call() {
   const positional = rest.filter((a, i) => !a.startsWith('--') && rest[i - 1] !== '--workspace');
@@ -184,7 +220,7 @@ async function call() {
   const server = await ensureServer(ws);
   const ac = new AbortController();
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => { ac.abort(); process.exit(130); });
-  const r = await fetch(`${server.url}/agent/call`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tool, args, agentId: 'cli' }), signal: ac.signal });
+  const r = await fetch(`${server.url}/agent/call`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tool, args, agentId: 'cli', agentName: hostAgent() }), signal: ac.signal });
   const j = await r.json();
   if (!j.ok) { out({ error: j.error }); process.exit(1); }
   out(j.result);
@@ -278,6 +314,6 @@ else if (cmd === 'stop') await stop();
 else if (cmd === 'export') await exportData();
 else if (cmd === 'import') await importData();
 else {
-  console.log('Usage:\n  folo install             install the global /learn skill (recommended)\n  folo init [folder]       turn a folder into a study folder\n  folo where               show where your study data is\n  folo setup <folder>      set where your study data is kept\n  folo serve [folder]      start only the browser page\n  folo demo [folder]       try the whole flow with a mock agent (no Claude needed)\n  folo open                open the study page\n  folo voice               check whether voice input is available and how to enable it\n  folo stop                stop the service running in the background\n  folo export [file]       export all topics into one file\n  folo import <file>       put an exported file back into the study folder');
+  console.log('Usage:\n  folo install             install the global `learn` skill for Claude Code, Codex and others (recommended)\n  folo init [folder]       turn a folder into a study folder\n  folo where               show where your study data is\n  folo setup <folder>      set where your study data is kept\n  folo serve [folder]      start only the browser page\n  folo demo [folder]       try the whole flow with a mock agent (no AI tool needed)\n  folo open                open the study page\n  folo voice               check whether voice input is available and how to enable it\n  folo stop                stop the service running in the background\n  folo export [file]       export all topics into one file\n  folo import <file>       put an exported file back into the study folder');
   process.exit(cmd ? 1 : 0);
 }

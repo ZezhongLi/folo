@@ -68,7 +68,7 @@ export function demoLesson(kpId, title) {
     sections: [
       { kind: 'oneliner', text: '在 Python 里，变量是贴在对象上的**名字**；`b = a` 不会复制，只是多贴一个名字。', why: '改了一个、另一个也跟着变，是初学者最常见的困惑。' },
       { kind: 'concept', blocks: [
-        { type: 'callout', tone: 'tip', text: '演示模式：不管点开哪个知识点，都会显示这份样例讲义。连接真实的 Claude 后，每个知识点会有为你写的内容。' },
+        { type: 'callout', tone: 'tip', text: '演示模式：不管点开哪个知识点，都会显示这份样例讲义。连接真实的 AI 老师后，每个知识点会有为你写的内容。' },
         { type: 'text', text: '赋值语句把右边的对象绑定到左边的名字上。对象只有一个时，通过任何一个名字修改它，所有名字看到的都是修改后的结果。' },
         { type: 'diagram', svg: SVG, caption: '左：b = a 之后只有一个列表；右：copy() 之后才有两个。' },
         { type: 'widget', html: WIDGET, caption: '先选一种赋值方式，再点 b.append(…)，看 a 会不会跟着变。', fallback: 'b = a 之后改 b，a 也会变；b = a.copy() 之后改 b，a 不变。' },

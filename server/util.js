@@ -30,6 +30,12 @@ export function fileIo(fs, path) {
   return { readJson, writeJson, appendLine, readLines };
 }
 
+const AGENT_NAMES = [[/claude[-_ ]?ai|claude[-_ ]?desktop/i, 'Claude'], [/claude/i, 'Claude Code'], [/codex/i, 'Codex'], [/opencode/i, 'OpenCode'], [/cursor/i, 'Cursor'], [/gemini/i, 'Gemini CLI'], [/antigravity/i, 'Antigravity'], [/copilot/i, 'GitHub Copilot'], [/qwen/i, 'Qwen Code'], [/kimi/i, 'Kimi CLI'], [/goose/i, 'Goose']];
+/** AI 工具自己报的名字（比如 codex-mcp-client）→ 页面上显示的名字。认不出来就原样显示，去掉奇怪的字符。 */
+export function agentName(raw) {
+  const s = String(raw || '');
+  return (AGENT_NAMES.find(([re]) => re.test(s)) || [])[1] || s.replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 40);
+}
 /** 后台进程的 agentId 都以 bg- 开头，服务靠它区分"后台"和"终端会话"。 */
 export const isBg = id => typeof id === 'string' && id.startsWith('bg-');
 

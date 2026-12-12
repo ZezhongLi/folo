@@ -51,7 +51,7 @@ test('english: exact strings, sentence patterns and server texts', () => {
   assert.equal(t('接下来：'), 'Next: ');
   assert.equal(t('」'), '”');
   assert.equal(t('「第 2 组 · 混合」会从练习记录里移除，并放进学习文件夹的 .trash 里。掌握度、每日统计和错题本不变。'), '“Set 2 · Mixed” will be removed from your history and moved to .trash in the study folder. Mastery, daily stats and the mistakes book stay as they are.');
-  assert.equal(t('已反馈「答案有误」· Claude 正在复核…'), 'Reported “Wrong answer key” · Claude is rechecking…');
+  assert.equal(t('已反馈「答案有误」· AI 老师正在复核…'), 'Reported “Wrong answer key” · Your tutor is rechecking…');
 });
 test('english: content that is not interface text is left alone', () => {
   const { trString: t } = load('en');

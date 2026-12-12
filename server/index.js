@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 入口。两种用法：
-//   node server/index.js --workspace DIR            由 Claude Code 通过 .mcp.json 启动：stdio 上跑 MCP，同时开 HTTP
+//   node server/index.js --workspace DIR            由 AI 工具（Claude Code、Codex…）按它的 MCP 配置启动：stdio 上跑 MCP，同时开 HTTP
 //   node server/index.js --workspace DIR --http-only [--demo]   只开 HTTP（--demo 时带一个内置的模拟 Agent）
 // 如果端口上已经有同一个工作区的服务在跑，本进程自动变成"代理"，把 Agent 的工具调用转发过去。
 import path from 'node:path';
@@ -17,7 +17,9 @@ const log = (...a) => process.stderr.write(`[folo] ${a.join(' ')}\n`);
 const workspace = path.resolve(opt('workspace', process.env.FOLO_WORKSPACE || process.cwd()));
 const httpOnly = flag('http-only');
 const demo = flag('demo');
-const agentId = process.env.FOLO_AGENT_ID || `mcp-${process.pid}`;   // 后台 Claude 启动的 MCP 进程会带上 bg- 开头的 id
+const agentId = process.env.FOLO_AGENT_ID || `mcp-${process.pid}`;   // 后台运行时启动的 MCP 进程会带上 bg- 开头的 id
+
+let agentName = '';   // 连上来的 AI 工具报的名字，页面上用来显示
 
 async function ping(port) {
   try {
@@ -71,31 +73,37 @@ for (let port = basePort; port < basePort + 20 && !proxyUrl; port++) {
 if (!app?.url && !proxyUrl) { log('no free port found'); process.exit(1); }
 
 async function callRemote(tool, args, { signal } = {}) {
-  const r = await fetch(`${proxyUrl}/agent/call`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tool, args, agentId }), signal });
+  const r = await fetch(`${proxyUrl}/agent/call`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tool, args, agentId, agentName }), signal });
   const j = await r.json();
   if (!j.ok) throw new Error(j.error);
   return j.result;
 }
 const callTool = proxyUrl
   ? (name, args, ctx) => callRemote(name, args, ctx).catch(e => { if (e.name === 'AbortError') return { type: 'cancelled' }; throw e; })
-  : (name, args, ctx) => callLocal(app, name, args, { ...ctx, agentId });
+  : (name, args, ctx) => callLocal(app, name, args, { ...ctx, agentId, agentName });
 
 if (demo && !proxyUrl) {
   const { startDemoAgent } = await import('./demo-agent.js');
   startDemoAgent(app);
 }
+// AI 工具断开（关掉标准输入，或者直接杀掉这个进程）：把它手上没做完的请求放回队列，再退出
+let leaving = false;
+async function leave() {
+  if (leaving) return;
+  leaving = true;
+  if (proxyUrl) { try { await fetch(`${proxyUrl}/agent/release`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId }), signal: AbortSignal.timeout(2000) }); } catch { /* 主服务可能已经退出 */ } }
+  else app.releaseAgent(agentId);
+  process.exit(0);
+}
 if (!httpOnly) {
   startMcp({
     callTool,
-    onClose: async () => {
-      if (proxyUrl) { try { await fetch(`${proxyUrl}/agent/release`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ agentId }) }); } catch { /* 主服务可能已经退出 */ } }
-      else app.releaseAgent(agentId);
-      process.exit(0);
-    },
+    onClient: name => { agentName = typeof name === 'string' ? name : ''; },
+    onClose: leave,
   });
 } else if (proxyUrl) {
   log('a server for this workspace is already running; nothing to do.');
   process.exit(0);
 }
-process.on('SIGINT', () => process.exit(0));
-process.on('SIGTERM', () => process.exit(0));
+// 被杀掉时：附着在别的服务上的，要告诉那个服务一声；自己就是服务的，直接退出（下次启动会把没做完的请求重新排队）
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => (proxyUrl && !httpOnly ? leave() : process.exit(0)));

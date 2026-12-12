@@ -1,5 +1,5 @@
-// 演示用的"假 Agent"：不需要 Claude，也能把整个流程走一遍。
-// 它和真实的 Claude 走的是同一套工具（wait_for_event / add_questions / post_message ...）。
+// 演示用的"假 Agent"：不需要 AI 老师，也能把整个流程走一遍。
+// 它和真实的 AI 老师走的是同一套工具（wait_for_event / add_questions / post_message ...）。
 import { callLocal } from './tools.js';
 import { BANK, DEMO_SYLLABUS } from './demo-bank.js';
 import { demoLesson } from './demo-lesson.js';
@@ -37,7 +37,7 @@ export function startDemoAgent(app, { speed = 1 } = {}) {
     async 'sources.plan'(p) {
       await wait(800);
       const names = list((p.sources || []).map(x => x.title));
-      return say(T(`（演示模式）真实使用时，Claude 会读「${names}」，保留现有的知识点，把资料挂到讲到它的知识点上，并为还没覆盖的内容补充新的知识点。`, `(Demo mode) In real use, Claude reads "${names}", keeps the existing points, links the material to the points it covers, and adds new points for what is not covered yet.`));
+      return say(T(`（演示模式）真实使用时，AI 老师会读「${names}」，保留现有的知识点，把资料挂到讲到它的知识点上，并为还没覆盖的内容补充新的知识点。`, `(Demo mode) In real use, your tutor reads "${names}", keeps the existing points, links the material to the points it covers, and adds new points for what is not covered yet.`));
     },
     async 'lesson.generate'(p) {
       await wait(1400);
@@ -63,8 +63,8 @@ export function startDemoAgent(app, { speed = 1 } = {}) {
         const n = list(ctx.focus.newToday.map(k => k.title)) || T('（没有新的）', '(nothing new)');
         return say(T(`今天的新知识点：**${n}**。\n\n到期复习 ${ctx.focus.dueReview.length} 个知识点，今日已完成 ${ctx.progress.todayDone}/${ctx.progress.todayTarget} 题。点「开始今日练习」即可。`, `New today: **${n}**.\n\n${ctx.focus.dueReview.length} point(s) are due for review, and you have done ${ctx.progress.todayDone}/${ctx.progress.todayTarget} questions today. Press **Start today's practice** to begin.`));
       }
-      if (/计划|调整|落后|plan|adjust|behind/i.test(p.text)) return say(T('可以的。真实的 Claude 会根据你的进度重新生成计划草稿，放到「计划」页让你确认。（演示模式不修改计划）', 'Sure. The real Claude would draft a new plan from your progress and put it on the **Plan** page for you to confirm. (Demo mode does not change the plan.)'));
-      return say(T('（演示模式）真实使用时，Claude 会读取你的计划、掌握度和笔记来回答这个问题。', '(Demo mode) In real use, Claude reads your plan, mastery and notes to answer this.'));
+      if (/计划|调整|落后|plan|adjust|behind/i.test(p.text)) return say(T('可以的。真实的 AI 老师会根据你的进度重新生成计划草稿，放到「计划」页让你确认。（演示模式不修改计划）', 'Sure. A real tutor would draft a new plan from your progress and put it on the **Plan** page for you to confirm. (Demo mode does not change the plan.)'));
+      return say(T('（演示模式）真实使用时，AI 老师会读取你的计划、掌握度和笔记来回答这个问题。', '(Demo mode) In real use, your tutor reads your plan, mastery and notes to answer this.'));
     },
     async questionChat(p) {
       const q = p.question, ex = q.explanation || {};

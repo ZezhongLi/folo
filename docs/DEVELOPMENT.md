@@ -50,7 +50,8 @@ topics/<topic>/
 | `server/agents.js` | The AI tools background mode can start (Claude Code, Codex): how to launch each, restrict it and read its errors |
 | `server/demo-*.js` | Mock agent, question bank and lesson for demo mode (`*-en.js` is the English content) |
 | `web/` | The page (plain JavaScript, no build step); `i18n.js` is the English dictionary |
-| `bin/folo.js` | Command line: `install`, `init`, `setup`, `where`, `open`, `voice`, `demo`, `serve`, `stop`, `export`, `import` |
+| `server/extras.js` | Optional features (video explainers, voice input): what is installed and the install steps for this computer, which the skill shows the user on first use |
+| `bin/folo.js` | Command line: `install`, `init`, `setup`, `where`, `open`, `voice`, `extras`, `demo`, `serve`, `stop`, `export`, `import` |
 | `templates/` | The `/learn` skill and instructions written into a study folder |
 | `tests/` | `npm test`; background tests use a fake `claude` and a fake `codex` and never start the real ones |
 

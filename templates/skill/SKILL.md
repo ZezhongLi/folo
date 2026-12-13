@@ -40,6 +40,20 @@ Only needed with the command-line way (with MCP the study folder is already fixe
 
    Without AskUserQuestion, ask in one sentence and mention the default location.
 4. After the user chooses, run `{{FOLO}} setup "<the folder they chose>"`, then tell them in one sentence that their study data will be kept in that folder and that you will not ask again.
+5. If the result of `where` or `setup` has `"askAboutExtras": true`, go through "Optional extras" below before "Starting". This happens once.
+
+## Optional extras: video explainers and voice input
+
+Two features are optional and need programs installed on this computer. Ask the user once whether they want them; install nothing they have not agreed to. Also follow these steps (from step 1, skipping the question in step 2) whenever the user later asks you to set up video or voice input.
+
+1. Run `{{FOLO}} extras`. `missing` lists the features that can still be installed; for each of them, `video` / `voice` has `what` (what it does), `steps` (the commands for this computer, each with what it installs and how big it is), and maybe `note` or `manual`.
+2. Ask which ones they want, in **one** question (with AskUserQuestion: multiSelect, one option per feature in `missing`, its description taken from `what`; without it, one short message). Mention that both are optional and can be added later.
+3. If they want neither: run `{{FOLO}} extras asked`, tell them in one sentence they can ask you any time ("set up voice input"), and go to "Starting".
+4. Otherwise, **show the install process and ask for confirmation** before running anything. In one message list, for each chosen feature: every command you will run (from `steps`, in order; leave out a command that already appears earlier), what it installs, the download size and roughly how long it takes, and any `note`. For video, when `video.narrationOptions` is present, also ask which narration they want (one option each, from `label`): with `edge` use the voice in `voices` that matches the learner's language (replace the voice in the last command if it is not the Chinese one). If the feature has `manual` instead of `steps`, say that it has to be done by the user and why (from `manual`), and do not run it. Then ask "Install now?" (AskUserQuestion: "Install now" / "Not now").
+5. If they say not now: run `{{FOLO}} extras asked`, say in one sentence they can ask later, and go to "Starting".
+6. If they agree: run the commands one by one with your shell tool, each with a timeout of 600000 ms (downloads can take minutes). Tell the user in one short line before each long step. If one fails, tell them the reason in one sentence, skip the rest of that feature and carry on with the other one. Do not use `sudo` and do not install anything that is not in the list they agreed to.
+7. Run `{{FOLO}} extras` again to check, then `{{FOLO}} extras asked`.
+8. **Write a message to the user now, before you run anything else**: in 1–2 sentences, what now works (video: a "Make the video" card under each lesson; voice: a microphone button in the input boxes, and the browser asks for microphone permission the first time) and what did not install. Then do every step of "Starting", including the message with the link (step 3) before you enter the event loop.
 
 ## Starting
 

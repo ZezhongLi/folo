@@ -9,6 +9,9 @@
 //   folo call <工具> [JSON]   通过命令行调用 Agent 工具（没有 MCP 的会话用这个；JSON 也可以从标准输入传入）
 //   folo open           用默认浏览器打开学习页面，并打印网址
 //   folo voice          查看语音输入是否可用，以及怎么启用
+//   folo extras         查看可选功能（视频讲解、语音输入）是否装好，以及在这台电脑上怎么装（JSON，给技能用）
+//   folo extras narration <off|system[:声音]|edge:声音>   设置视频旁白的声音
+//   folo extras asked   记下已经问过用户要不要装可选功能，之后不再问
 //   folo stop           停止后台运行的服务
 //   folo export [文件]  把所有主题导出成一个文件（备份，或者搬到另一台电脑）
 //   folo import <文件>  把导出的文件放回学习文件夹（已有的同名主题会先进回收站）
@@ -157,23 +160,51 @@ function findExisting() {
   }
   return found.filter(d => fs.existsSync(path.join(d, 'topics')) || true).filter(d => !/demo/i.test(path.basename(d)));
 }
-function where() {
+/** 还没问过用户要不要装可选功能、而且确实缺了什么时，给技能一个提示 */
+async function extrasHint() {
+  try { return (await loadExtras()).ask ? { askAboutExtras: true } : {}; } catch { return {}; }
+}
+async function where() {
   const ws = resolveWorkspace();
-  if (ws) return out({ configured: true, workspace: ws });
+  if (ws) return out({ configured: true, workspace: ws, ...await extrasHint() });
   out({ configured: false, existing: findExisting(), suggested: path.join(os.homedir(), 'Documents', 'Folo'), next: 'Ask the learner where to keep their study data, then run: folo setup <folder>' });
 }
-function setup(dir) {
+const writeConfig = patch => {
+  fs.mkdirSync(path.dirname(CONFIG), { recursive: true });
+  fs.writeFileSync(CONFIG, JSON.stringify({ ...readConfig(), ...patch }, null, 2) + '\n');
+};
+async function setup(dir) {
   if (!dir) { console.error('Usage: folo setup <folder>'); process.exit(1); }
   const ws = init(dir, { quiet: true });
-  fs.mkdirSync(path.dirname(CONFIG), { recursive: true });
-  fs.writeFileSync(CONFIG, JSON.stringify({ ...readConfig(), workspace: ws }, null, 2) + '\n');
-  out({ configured: true, workspace: ws, hasData: fs.existsSync(path.join(ws, 'topics')) });
+  writeConfig({ workspace: ws });
+  out({ configured: true, workspace: ws, hasData: fs.existsSync(path.join(ws, 'topics')), ...await extrasHint() });
+}
+async function loadExtras() {
+  const { extrasStatus } = await import(path.join(HOME, 'server', 'extras.js'));
+  return extrasStatus({ folo: `node "${path.join(HOME, 'bin', 'folo.js')}"`, config: readConfig() });
+}
+/** 可选功能：查看状态和安装步骤 / 设置旁白声音 / 记下已经问过 */
+async function extras() {
+  const [sub, arg] = rest.filter(a => !a.startsWith('--'));
+  if (!sub) return out(await loadExtras());
+  if (sub === 'asked') { writeConfig({ extrasAsked: true }); return out({ ok: true, asked: true }); }
+  if (sub === 'narration') {
+    const { parseNarration } = await import(path.join(HOME, 'server', 'extras.js'));
+    const spec = parseNarration(arg);
+    if (!spec) { console.error('Usage: folo extras narration <off | system | system:<voice> | edge:<voice>>'); process.exit(1); }
+    const { videoVoice: _old, ...cfg } = readConfig();
+    fs.mkdirSync(path.dirname(CONFIG), { recursive: true });
+    fs.writeFileSync(CONFIG, JSON.stringify(spec === 'off' ? cfg : { ...cfg, videoVoice: spec }, null, 2) + '\n');
+    return out({ ok: true, videoVoice: spec === 'off' ? null : spec });
+  }
+  console.error('Usage: folo extras [asked | narration <spec>]');
+  process.exit(1);
 }
 function installGlobal() {
   const app = TRANSIENT || WANT_INSTALL || SRC !== APP_DIR && !fs.existsSync(path.join(SRC, '.git')) ? installApp() : SRC;
   const dests = GLOBAL_SKILLS.map(d => path.join(d, 'learn', 'SKILL.md'));
   for (const f of dests) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, skillText()); }
-  console.log(`Folo is installed.\n  Program: ${app}\n  Skill: ${dests.join('\n         ')}\n\nTo start:\n  Claude Code          Type /learn (the command line or the Code tab of the desktop app)\n  Codex                Type $learn\n  Other AI tools       Say "start studying" (any tool that reads ~/.agents/skills and can run commands)\nThe first time, it asks where to keep your study data.\n\nTo upgrade: run the same install command again.`);
+  console.log(`Folo is installed.\n  Program: ${app}\n  Skill: ${dests.join('\n         ')}\n\nTo start:\n  Claude Code          Type /learn (the command line or the Code tab of the desktop app)\n  Codex                Type $learn\n  Other AI tools       Say "start studying" (any tool that reads ~/.agents/skills and can run commands)\nThe first time, it asks where to keep your study data, and whether you want video explainers and voice input (it shows the install steps and installs them once you agree).\n\nTo upgrade: run the same install command again.`);
 }
 
 async function ping(port) {
@@ -305,8 +336,9 @@ if (cmd === 'init') init(dirArg);
 else if (cmd === 'serve') run(dirArg, []);
 else if (cmd === 'demo') run(dirArg || (TRANSIENT ? path.join(os.homedir(), '.folo', 'demo-workspace') : path.join(HOME, '.demo-workspace')), ['--demo']);
 else if (cmd === 'install') installGlobal();
-else if (cmd === 'where') where();
-else if (cmd === 'setup') setup(dirArg);
+else if (cmd === 'where') await where();
+else if (cmd === 'setup') await setup(dirArg);
+else if (cmd === 'extras') await extras();
 else if (cmd === 'call') await call();
 else if (cmd === 'open') await openUi();
 else if (cmd === 'voice') await voiceStatus();
@@ -314,6 +346,6 @@ else if (cmd === 'stop') await stop();
 else if (cmd === 'export') await exportData();
 else if (cmd === 'import') await importData();
 else {
-  console.log('Usage:\n  folo install             install the global `learn` skill for Claude Code, Codex and others (recommended)\n  folo init [folder]       turn a folder into a study folder\n  folo where               show where your study data is\n  folo setup <folder>      set where your study data is kept\n  folo serve [folder]      start only the browser page\n  folo demo [folder]       try the whole flow with a mock agent (no AI tool needed)\n  folo open                open the study page\n  folo voice               check whether voice input is available and how to enable it\n  folo stop                stop the service running in the background\n  folo export [file]       export all topics into one file\n  folo import <file>       put an exported file back into the study folder');
+  console.log('Usage:\n  folo install             install the global `learn` skill for Claude Code, Codex and others (recommended)\n  folo init [folder]       turn a folder into a study folder\n  folo where               show where your study data is\n  folo setup <folder>      set where your study data is kept\n  folo serve [folder]      start only the browser page\n  folo demo [folder]       try the whole flow with a mock agent (no AI tool needed)\n  folo open                open the study page\n  folo voice               check whether voice input is available and how to enable it\n  folo extras              optional features (video explainers, voice input): status and install steps\n  folo stop                stop the service running in the background\n  folo export [file]       export all topics into one file\n  folo import <file>       put an exported file back into the study folder');
   process.exit(cmd ? 1 : 0);
 }

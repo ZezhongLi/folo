@@ -9,6 +9,10 @@ English · [中文](README.zh-CN.md)
 
 **Learn anything with the AI tool you already use as your tutor.** Type `/learn` in Claude Code (`$learn` in Codex) and a study page opens in your browser. Your tutor plans the topic with you, writes short lessons and practice questions, explains your mistakes and answers follow-ups. You study in the browser, and all your data stays in a folder on your own computer.
 
+**A 2:40 walkthrough** of the study flow: install, start a topic, placement quiz, lessons, practice, review, your own material and progress. In English, with subtitles. Waits for the tutor and the video render are sped up, and the film labels each one.
+
+https://github.com/user-attachments/assets/0f321318-7128-45e1-a450-4b6db6d081c0
+
 ![A practice question in Folo: the answer is marked, and the tutor explains the mistake in the side panel](docs/screenshots/practice.png)
 
 - Works with Claude Code, Codex and other AI tools, on whichever model they run. See [Which AI tools work](#which-ai-tools-work).

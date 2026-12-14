@@ -15,9 +15,10 @@ test('parseNarration accepts the known voices and rejects anything else', () => 
   assert.equal(parseNarration('system'), 'system');
   assert.equal(parseNarration('system:Tingting'), 'system:Tingting');
   assert.equal(parseNarration('edge:zh-CN-YunyangNeural'), 'edge:zh-CN-YunyangNeural');
+  assert.equal(parseNarration('edge'), 'edge');
   assert.equal(parseNarration('off'), 'off');
   assert.equal(parseNarration('none'), 'off');
-  for (const bad of ['', 'edge', 'edge:a b', 'edge:x;rm -rf ~', 'google:x', 'system:$(id)']) assert.equal(parseNarration(bad), null, bad);
+  for (const bad of ['', 'edge:a b', 'edge:x;rm -rf ~', 'google:x', 'system:$(id)']) assert.equal(parseNarration(bad), null, bad);
 });
 
 test('nothing is asked once the user has been asked, or when both features are switched off', () => {

@@ -1031,7 +1031,7 @@ export class App {
     if (this.opts.demo || !this.opts.video) return null;
     const v = this.opts.video.detect();
     const n = v.available && this.opts.video.narration ? this.opts.video.narration() : { engine: 'off' };
-    return { available: !!v.available, tex: !!v.tex, sandbox: !!v.sandbox, voice: n.engine === 'off' ? null : { engine: n.engine, name: n.voice || 'default', online: !!n.online } };
+    return { available: !!v.available, tex: !!v.tex, sandbox: !!v.sandbox, voice: n.engine === 'off' ? null : { engine: n.engine, name: n.voice || (n.engine === 'edge' ? 'auto' : 'default'), online: !!n.online } };
   }
   videoQueued(tid, kpId) {
     return this.events.some(e => e.type === 'video.generate' && e.payload?.kpId === kpId && e.payload?.topicId === tid && (e.status === 'pending' || e.status === 'processing'));

@@ -9,7 +9,7 @@ import { App, BROWSER_ACTIONS } from '../server/core.js';
 import { callLocal, toolsFor } from '../server/tools.js';
 import { exportBundle } from '../server/bundle.js';
 import { createHttpServer } from '../server/http.js';
-import { checkScript, detectNarration, toVtt, sandboxProfile, tidyError, detectVideo, renderVideo, VIDEO_LIMITS } from '../server/video.js';
+import { checkScript, detectNarration, narrationLanguage, EDGE_VOICES, toVtt, sandboxProfile, tidyError, detectVideo, renderVideo, VIDEO_LIMITS } from '../server/video.js';
 
 const tmp = t => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folo-video-test-'))); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 const act = (app, name, args = {}) => BROWSER_ACTIONS[name](app, args);
@@ -285,4 +285,53 @@ test('narration: the voice setting is read strictly, and a spoken video is as lo
   assert.deepEqual(seen, [1, 2]);   // 预演那一遍不报章节进度
   assert.deepEqual(r.voice, { engine: 'system', name: 'default', online: false });
   assert.ok(fs.readFileSync(path.join(dir, 'kp.mp4')).includes(Buffer.from('mp4a')), 'the film has an audio track');
+});
+
+test('narration: with "edge" and no voice named, the voice follows the language of the lines', t => {
+  assert.equal(narrationLanguage(['构建工具会记住哪些文件变了。', '这就叫增量构建。']), 'zh');
+  assert.equal(narrationLanguage(['Bazel 的 remote cache 和 remote execution 有什么区别？']), 'zh');
+  assert.equal(narrationLanguage(['Change b, and a changes too?', 'So b = a copies nothing.']), 'en');
+  assert.equal(narrationLanguage(['We call this 缓存 in Chinese, but the idea is the same everywhere.']), 'en');
+  const dir = tmp(t), bin = path.join(dir, 'edge-tts');
+  fs.writeFileSync(bin, '#!/bin/sh\n', { mode: 0o755 });
+  const env = { PATH: dir, FOLO_CONFIG: path.join(dir, 'none.json') };
+  assert.deepEqual(detectNarration({ ...env, FOLO_VIDEO_VOICE: 'edge' }), { engine: 'edge', bin, voice: '', online: true });
+  assert.deepEqual(detectNarration({ ...env, FOLO_VIDEO_VOICE: 'edge:zh-CN-XiaoxiaoNeural' }), { engine: 'edge', bin, voice: 'zh-CN-XiaoxiaoNeural', online: true });
+  assert.deepEqual(EDGE_VOICES, { zh: 'zh-CN-YunyangNeural', en: 'en-US-AndrewNeural' });
+});
+
+test('narration: each film gets the voice for its language, and its sound is mastered like the walkthrough video', { skip: (process.platform !== 'darwin' || !detectVideo(process.env, { fresh: true }).roots) && 'needs macOS and Manim' }, async t => {
+  const { execFileSync } = await import('node:child_process');
+  const py = path.join(detectVideo(process.env).roots.venv, 'bin', 'python');
+  const dir = tmp(t), bins = path.join(dir, 'bin'), log = path.join(dir, 'voices.log');
+  fs.mkdirSync(bins);
+  // 假的 edge-tts：记下用了哪个声音，用 macOS 的 say 合成一段很小声的音频（真实的语音服务声音也偏小）
+  fs.writeFileSync(path.join(bins, 'edge-tts'), `#!/bin/sh
+for a in "$@"; do case "$a" in --text=*) text="\${a#--text=}";; esac; done
+while [ $# -gt 0 ]; do case "$1" in --voice) echo "$2" >> ${JSON.stringify(log)};; --write-media) out="$2";; esac; shift; done
+/usr/bin/say -o "$out.aiff" -- "$text" && /usr/bin/afconvert -f WAVE -d LEI16@24000 "$out.aiff" "$out.wav" && rm "$out.aiff" || exit 1
+${JSON.stringify(py)} -W ignore -c 'import sys, wave, array
+w = wave.open(sys.argv[1]); p = w.getparams(); a = array.array("h", w.readframes(p.nframes)); w.close()
+a = array.array("h", (x // 4 for x in a))
+o = wave.open(sys.argv[2], "wb"); o.setparams(p); o.writeframes(a.tobytes()); o.close()' "$out.wav" "$out" && rm "$out.wav"
+`, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bins}${path.delimiter}${process.env.PATH}`, FOLO_VIDEO_VOICE: 'edge' };
+  const zh = GOOD.replace(/self\.wait\(2\)/g, 'self.wait(9)').replace('"Change b, and a changes too?"', '"改了 b，a 怎么也跟着变了？"')
+    .replace('"Assignment attaches a second name."', '"赋值只是多贴了一个名字。"').replace('"b equals a copies nothing."', '"b 等于 a，什么也没有复制。"');
+  const probe = file => JSON.parse(execFileSync(py, ['-W', 'ignore', '-c', `import sys, json, av
+sys.path.insert(0, sys.argv[1]); import folo_scene
+with av.open(sys.argv[2]) as c:
+    a, v = c.streams.audio[0], c.streams.video[0]
+    print(json.dumps({"codec": a.codec_context.name, "rate": a.rate, "channels": a.channels, "kbps": round((a.bit_rate or 0) / 1000), "video": v.codec_context.name, "lufs": folo_scene._loudness(sys.argv[2])}))`, path.resolve('server'), file], { encoding: 'utf8' }));
+  for (const [code, want] of [[zh, 'zh-CN-YunyangNeural'], [GOOD.replace(/self\.wait\(2\)/g, 'self.wait(9)'), 'en-US-AndrewNeural']]) {
+    fs.rmSync(log, { force: true });
+    const r = await renderVideo({ code, dir, name: 'kp', env });
+    assert.equal(r.ok, true, r.error);
+    assert.deepEqual(r.voice, { engine: 'edge', name: want, online: true });
+    assert.deepEqual([...new Set(fs.readFileSync(log, 'utf8').trim().split('\n'))], [want]);
+    const a = probe(path.join(dir, 'kp.mp4'));
+    assert.equal(a.codec, 'aac'); assert.equal(a.rate, 48000); assert.equal(a.channels, 1); assert.equal(a.video, 'h264');
+    assert.ok(a.kbps >= 64, `audio at ${a.kbps} kb/s`);   // 按 192k 编码；人声和停顿多，实际平均码率低一些（宣传片也是）
+    assert.ok(Math.abs(a.lufs + 16) < 1.5, `film at ${a.lufs} LUFS, want about -16`);
+  }
 });

@@ -28,6 +28,115 @@ BAD = "#fc6255"
 
 config.background_color = BG
 
+# The finished film's sound is mastered to the same targets as Folo's walkthrough video: -16 LUFS (podcasts
+# and online video), peaks under -1.5 dBTP, AAC at 192 kb/s and 48 kHz. Text-to-speech voices come out at very
+# different levels (some near -26 LUFS, which sounds faint and dull). A single loudnorm pass falls short of the
+# target on these voices and lets peaks through, so: measure, raise, limit, measure again and make up the rest.
+_LUFS = -16.0
+_CEILING = 0.75   # limiter ceiling, about -2.5 dBFS, so the peaks stay under -1.5 dBTP after AAC encoding
+
+
+def _audio_graph(stream, filters):
+    """An ffmpeg filter graph (in Manim's own PyAV, so no ffmpeg command is needed) fed by one audio stream."""
+    from av.filter import Graph
+
+    g = Graph()
+    chain = [g.add_abuffer(template=stream)] + [g.add(name, arg) for name, arg in filters] + [g.add("abuffersink")]
+    for a, b in zip(chain, chain[1:]):
+        a.link_to(b)
+    g.configure()
+    return g
+
+
+def _pull(g):
+    """The frames the graph has ready."""
+    import av
+
+    while True:
+        try:
+            yield g.pull()
+        except (av.error.BlockingIOError, av.error.EOFError):
+            return
+
+
+def _filter_audio(src, dst, filters=()):
+    """Run the first audio stream of src through filters into dst (64-bit float mono WAV at 48 kHz), or only
+    measure it when dst is None. Returns the integrated loudness (LUFS) of the result, or None."""
+    import av
+
+    loud = None
+    chain = [*filters, ("aresample", "48000"), ("aformat", "sample_fmts=dbl:channel_layouts=mono:sample_rates=48000"), ("ebur128", "metadata=1")]
+    with av.open(src) as inp:
+        out = av.open(dst, "w", format="wav") if dst else None
+        try:
+            ost = out.add_stream("pcm_f64le", rate=48000, layout="mono") if out else None
+            g = _audio_graph(inp.streams.audio[0], chain)
+            for f in [*inp.decode(audio=0), None]:
+                g.push(f)
+                for o in _pull(g):
+                    if "lavfi.r128.I" in o.metadata:
+                        loud = float(o.metadata["lavfi.r128.I"])
+                    if ost:
+                        o.pts = None
+                        for p in ost.encode(o):
+                            out.mux(p)
+            if ost:
+                for p in ost.encode():
+                    out.mux(p)
+        finally:
+            if out:
+                out.close()
+    return loud
+
+
+def _loudness(path):
+    """Integrated loudness (LUFS) of the first audio stream in path, or None."""
+    return _filter_audio(path, None)
+
+
+def _master_audio(movie):
+    """Master the sound of a finished film in place (see _LUFS); the picture is copied as it is."""
+    from fractions import Fraction
+
+    import av
+
+    raw, level, tmp = movie + ".raw.wav", movie + ".level.wav", movie + ".master.mp4"
+    try:
+        loud = _filter_audio(movie, raw)
+        if loud is None or not -70 < loud < 0:
+            return
+        gain = _LUFS - loud
+        for _ in range(3):
+            gain = max(-12.0, min(30.0, gain))
+            got = _filter_audio(raw, level, [("volume", f"{gain:.2f}dB"), ("alimiter", f"limit={_CEILING}:level=disabled")])
+            if got is None or abs(_LUFS - got) < 0.3:
+                break
+            gain += _LUFS - got
+        with av.open(movie) as vin, av.open(level) as ain, av.open(tmp, "w") as out:
+            vs = vin.streams.video[0]
+            vout = out.add_stream_from_template(vs)
+            aout = out.add_stream("aac", rate=48000, layout="mono")
+            aout.bit_rate = 192_000
+            g, n = _audio_graph(ain.streams.audio[0], [("aformat", "sample_fmts=fltp:channel_layouts=mono:sample_rates=48000"), ("asetnsamples", "n=1024:p=0")]), 0
+            for packet in vin.demux(vs):
+                if packet.dts is not None:
+                    packet.stream = vout
+                    out.mux(packet)
+            for f in [*ain.decode(audio=0), None]:
+                g.push(f)
+                for o in _pull(g):
+                    o.pts, o.time_base = n, Fraction(1, 48000)
+                    n += o.samples
+                    for p in aout.encode(o):
+                        out.mux(p)
+            for p in aout.encode():
+                out.mux(p)
+        os.replace(tmp, movie)
+    finally:
+        for f in (raw, level, tmp):
+            if os.path.exists(f):
+                os.remove(f)
+
 
 def text(s, size=30, color=INK, **kw):
     """Ordinary text (any language)."""
@@ -56,6 +165,15 @@ class LessonScene(Scene):
         self._folo_plan = os.environ.get("FOLO_SAY") == "plan"      # rehearsal: only collect the lines to speak
         self._folo_frames = 0
         self._folo_say_end = 0.0
+
+    def render(self, *args, **kwargs):
+        rerun = super().render(*args, **kwargs)
+        if getattr(self, "_folo_voice", "") and not self._folo_plan and any(x["voiced"] for x in self._folo["says"]):
+            try:
+                _master_audio(str(self.renderer.file_writer.movie_file_path))
+            except Exception:   # keep the film with its sound as Manim made it
+                pass
+        return rerun
 
     def _folo_now(self):
         return round(float(self.renderer.time), 2)

@@ -4,14 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { detectVoice, findBin } from './voice.js';
-import { detectVideo, detectNarration } from './video.js';
+import { detectVideo, detectNarration, EDGE_VOICES } from './video.js';
 
 export const VOICE_MODEL = {
   file: 'ggml-large-v3-turbo-q5_0.bin',
   url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin',
   size: 'about 550 MB',
 };
-export const EDGE_VOICES = { zh: 'zh-CN-YunyangNeural', en: 'en-US-AndrewNeural' };
+export { EDGE_VOICES };
 const off = v => /^(off|0|false)$/i.test(v || '');
 const sh = s => /^[\w@%+=:,./~-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`;
 
@@ -52,9 +52,9 @@ export function extrasStatus({ env = process.env, platform = process.platform, h
         voices: EDGE_VOICES,
         steps: [
           ...(has('edge-tts') ? [] : [...pyTool(), { run: pyInstall('edge-tts'), what: 'edge-tts, the client for that voice service', size: 'under 10 MB' }]),
-          setVoice(`edge:${EDGE_VOICES.zh}`),
+          setVoice('edge'),
         ],
-        note: `Use the voice that matches the language of the explanations: ${EDGE_VOICES.zh} for Chinese, ${EDGE_VOICES.en} for English.`,
+        note: `Each video is spoken in the voice for its language: ${EDGE_VOICES.zh} for Chinese, ${EDGE_VOICES.en} for English. To always use one voice, set edge:<voice> instead.`,
       },
     ];
   }
@@ -83,12 +83,12 @@ export function extrasStatus({ env = process.env, platform = process.platform, h
   return { asked: !!config.extrasAsked, missing, ask: !config.extrasAsked && missing.length > 0, video, voice };
 }
 
-/** "off"、"system"、"system:<声音>"、"edge:<声音>"；不认识的返回 null。 */
+/** "off"、"system"、"system:<声音>"、"edge"（按语言选声音）、"edge:<声音>"；不认识的返回 null。 */
 export function parseNarration(spec) {
   const m = /^\s*(off|none|system|edge)\s*(?::\s*([\w .()\-]{1,80}))?\s*$/i.exec(String(spec || ''));
   if (!m) return null;
   const engine = m[1].toLowerCase(), voice = (m[2] || '').trim();
   if (engine === 'off' || engine === 'none') return 'off';
-  if (engine === 'edge' && !/^[\w-]+$/.test(voice)) return null;
+  if (engine === 'edge' && !/^[\w-]*$/.test(voice)) return null;
   return voice ? `${engine}:${voice}` : engine;
 }

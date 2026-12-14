@@ -28,7 +28,10 @@ export const VIDEO_LIMITS = {
 
 // 旁白用什么声音。默认没有旁白（只有字幕）。在 ~/.folo/config.json 里写 "videoVoice"，或者设环境变量 FOLO_VIDEO_VOICE：
 //   system 或 system:Tingting         本机系统自带的声音（macOS 的 say）
-//   edge:zh-CN-YunyangNeural          微软的神经语音，要先装 edge-tts；旁白文字会发给微软的服务器
+//   edge                              微软的神经语音，按旁白的语言选：中文用 EDGE_VOICES.zh，其他用 EDGE_VOICES.en。
+//                                     要先装 edge-tts；旁白文字会发给微软的服务器
+//   edge:zh-CN-YunyangNeural          同上，但总用这一个声音
+export const EDGE_VOICES = { zh: 'zh-CN-YunyangNeural', en: 'en-US-AndrewNeural' };
 const SAY_BIN = '/usr/bin/say';
 function voiceSpec(env) {
   if (env.FOLO_VIDEO_VOICE != null) return String(env.FOLO_VIDEO_VOICE);
@@ -41,14 +44,20 @@ export function detectNarration(env = process.env) {
   const engine = m[1].toLowerCase(), voice = (m[2] || '').trim();
   if (engine === 'system') return process.platform === 'darwin' && fs.existsSync(SAY_BIN) ? { engine, bin: SAY_BIN, voice, online: false } : { engine: 'off' };
   const bin = findBin(['edge-tts'], env);
-  return bin && /^[\w-]+$/.test(voice) ? { engine, bin, voice, online: true } : { engine: 'off' };
+  return bin && /^[\w-]*$/.test(voice) ? { engine, bin, voice, online: true } : { engine: 'off' };
+}
+/** 旁白主要是什么语言：汉字比英文单词多就算中文。只用来在没指定声音时选声音。 */
+export function narrationLanguage(texts) {
+  const all = texts.join(' ');
+  const han = (all.match(/[\u3400-\u9fff]/g) || []).length, words = (all.match(/[A-Za-z]+/g) || []).length;
+  return han > 0 && han >= words ? 'zh' : 'en';
 }
 const sayKey = text => crypto.createHash('sha1').update(text, 'utf8').digest('hex').slice(0, 16);   // folo_scene.py 里用同样的算法找文件
 /** 把一句旁白合成到 dir 里。成功返回 true。文字是 Claude 写的：只作为一个参数传给命令，不经过 shell。 */
 function synthOne(n, text, dir, signal) {
   const key = sayKey(text);
   const [file, args] = n.engine === 'edge'
-    ? [`${key}.mp3`, ['--voice', n.voice, '--rate=-5%', `--text=${text}`, '--write-media', path.join(dir, `${key}.mp3`)]]
+    ? [`${key}.mp3`, ['--voice', n.voice, '--rate=-4%', `--text=${text}`, '--write-media', path.join(dir, `${key}.mp3`)]]
     : [`${key}.wav`, [...(n.voice ? ['-v', n.voice] : []), '-o', path.join(dir, `${key}.wav`), '--data-format=LEI16@24000', '--', text]];
   return new Promise(resolve => {
     const child = spawn(n.bin, args, { stdio: 'ignore' });
@@ -66,7 +75,8 @@ async function synthAll(n, texts, dir, signal) {
   fs.mkdirSync(dir, { recursive: true });
   const todo = [...new Set(texts)];
   let ok = true;
-  const worker = async () => { while (ok && todo.length && !signal?.aborted) { if (!await synthOne(n, todo.pop(), dir, signal)) ok = false; } };
+  // 联网的语音服务偶尔有一句没回来：每句再试一次
+  const worker = async () => { while (ok && todo.length && !signal?.aborted) { const t = todo.pop(); if (!await synthOne(n, t, dir, signal) && (signal?.aborted || !await synthOne(n, t, dir, signal))) ok = false; } };
   await Promise.all([worker(), worker(), worker()]);
   return ok && !signal?.aborted;
 }
@@ -246,7 +256,8 @@ export async function renderVideo({ code, dir, name, signal, onChapter, onStage,
       if (bad) return { ok: false, error: `Not rendered: ${bad}.` };
       if (texts.length) {
         try { onStage?.('voice'); } catch { /* 进度回调出错不影响渲染 */ }
-        if (await synthAll(narration, texts, voiceDir, signal)) voice = { engine: narration.engine, name: narration.voice || 'default', online: narration.online };
+        const n = narration.engine === 'edge' && !narration.voice ? { ...narration, voice: EDGE_VOICES[narrationLanguage(texts)] } : narration;
+        if (await synthAll(n, texts, voiceDir, signal)) voice = { engine: n.engine, name: n.voice || 'default', online: n.online };
         else { voiceFailed = true; fs.rmSync(voiceDir, { recursive: true, force: true }); }
         if (signal?.aborted) return { ok: false, cancelled: true, error: 'cancelled' };
       }

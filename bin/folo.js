@@ -10,7 +10,7 @@
 //   folo open           用默认浏览器打开学习页面，并打印网址
 //   folo voice          查看语音输入是否可用，以及怎么启用
 //   folo extras         查看可选功能（视频讲解、语音输入）是否装好，以及在这台电脑上怎么装（JSON，给技能用）
-//   folo extras narration <off|system[:声音]|edge:声音>   设置视频旁白的声音
+//   folo extras narration <off|system[:声音]|edge[:声音]>   设置视频旁白的声音（edge 不带声音时按旁白语言选）
 //   folo extras asked   记下已经问过用户要不要装可选功能，之后不再问
 //   folo stop           停止后台运行的服务
 //   folo export [文件]  把所有主题导出成一个文件（备份，或者搬到另一台电脑）
@@ -191,7 +191,7 @@ async function extras() {
   if (sub === 'narration') {
     const { parseNarration } = await import(path.join(HOME, 'server', 'extras.js'));
     const spec = parseNarration(arg);
-    if (!spec) { console.error('Usage: folo extras narration <off | system | system:<voice> | edge:<voice>>'); process.exit(1); }
+    if (!spec) { console.error('Usage: folo extras narration <off | system | system:<voice> | edge | edge:<voice>>'); process.exit(1); }
     const { videoVoice: _old, ...cfg } = readConfig();
     fs.mkdirSync(path.dirname(CONFIG), { recursive: true });
     fs.writeFileSync(CONFIG, JSON.stringify(spec === 'off' ? cfg : { ...cfg, videoVoice: spec }, null, 2) + '\n');

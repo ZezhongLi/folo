@@ -430,7 +430,7 @@ function agentPop() {
   const bg = D.agent.background || {}, bgRun = D.agent.kind === 'background';
   const wait = s => ((s = num(s)) >= 90 ? `${Math.round(s / 60)} 分钟后自动重试` : `${s} 秒后自动重试`);
   return `<div class="popover" style="right:0">
-    <div class="row" style="margin-bottom:6px"><span class="sdot ${esc(st)}"></span><b>${st === 'offline' ? '离线' : st === 'standby' ? '待命' : st === 'busy' ? '处理中' : '在线'}</b><span class="faint" style="margin-left:auto;font-size:12px">${D.agent.demo ? '演示模式 · 模拟 Agent' : bgRun ? `${esc(agentName())} · 后台运行` : st === 'online' || st === 'busy' ? `${esc(agentName())} · 终端会话` : ''}</span></div>
+    <div class="row" style="margin-bottom:6px"><span class="sdot ${esc(st)}"></span><b>${st === 'offline' ? '离线' : st === 'standby' ? '待命' : st === 'busy' ? '处理中' : '在线'}</b><span class="faint" style="margin-left:auto;font-size:12px">${D.agent.demo ? '演示模式 · 模拟 Agent' : bgRun ? `${esc(agentName())}${bg.actual ? ` · ${esc(bg.actual.label)}` : ''} · 后台运行` : st === 'online' || st === 'busy' ? `${esc(agentName())} · 终端会话` : ''}</span></div>
     <div class="muted" style="font-size:12.5px;line-height:1.6">${bgRun && st === 'online' ? 'AI 老师正在后台运行，等待你的操作。空闲几分钟后会自动退出，有新的请求时再启动。' : desc}</div>
     ${bg.error ? `<div class="bgerr">${ic('flag')}<div class="grow"><div>${esc(bg.error.message)}</div><div class="faint">${bg.retryInSec ? wait(bg.retryInSec) : ''}</div></div><button class="btn sm" data-a="bgretry">现在重试</button></div>` : ''}
     ${st === 'offline' ? `<div class="notecard" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${ic('terminal')}<span>在终端里打开你的 AI 工具，输入</span><code>/learn</code><span>，或者说「开始学习」</span></div>` : ''}
@@ -438,10 +438,23 @@ function agentPop() {
     ${D.agent.demo ? '' : `<div class="divider" style="margin:12px 0 10px"></div>
     <div class="bgrow"><div class="grow"><b>后台运行</b><div class="faint">没有终端会话时，自动在后台启动 AI 工具来处理请求。用的是它自己的订阅登录，不用 API Key。</div></div><button class="switch ${bg.enabled ? 'on' : ''}" data-a="bgtoggle" role="switch" aria-checked="${!!bg.enabled}" title="后台运行"><i></i></button></div>
     ${bg.enabled && bg.agents ? `<div class="bgset"><span>AI 工具</span><div class="seg">${bg.agents.map(x => `<button class="${x.id === bg.agent ? 'on' : ''}" data-a="bgagent" data-v="${esc(x.id)}" ${x.installed ? '' : 'disabled title="这台电脑上没有安装"'}>${esc(x.label)}</button>`).join('')}</div></div>
-    <div class="bgset"><label for="bgModel">模型</label><input id="bgModel" value="${esc(U.bgModel ?? bg.model)}" placeholder="默认" maxlength="100" spellcheck="false" autocomplete="off"></div>` : ''}`}
+    ${bgModelRow(bg)}` : ''}`}
     <div class="divider" style="margin:12px 0 8px"></div>
     <div class="faint" style="font-size:11.5px">学习文件夹</div><div class="mono" style="font-size:11.5px;word-break:break-all">${esc(D.workspace.path)}</div>
   </div>`;
+}
+/** 后台用的模型：选单里是「默认」、这个 AI 工具的模型，最后是「自定义…」（本机模型等列表里没有的）。
+    存着的名字不分大小写地对上列表就选中那一项，对不上就显示成自定义。下面一行是实际用的模型。 */
+function bgModelRow(bg) {
+  const list = bg.models || [], cur = bg.model || '';
+  const hit = cur && list.find(m => m.id.toLowerCase() === cur.toLowerCase());
+  const custom = U.bgCustom || (cur && !hit);
+  const val = custom ? '__custom' : hit ? hit.id : '';
+  const opts = [['', bg.defaultModel ? `默认 · ${bg.defaultModel}` : '默认'], ...list.map(m => [m.id, m.label]), ['__custom', '自定义…']];
+  const a = bg.actual;
+  return `<div class="bgset"><label for="bgPick">模型</label><select id="bgPick">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+    ${custom ? `<div class="bgset"><span></span><input id="bgModel" value="${esc(U.bgModel ?? cur)}" placeholder="模型名，例如 ollama/qwen3" maxlength="100" spellcheck="false" autocomplete="off"></div>` : ''}
+    ${a ? `<div class="bgnow faint">${bg.running ? '正在使用' : '上次使用'} ${esc(a.label)}${a.label.toLowerCase() !== a.id.toLowerCase() ? ` <span class="mono">${esc(a.id)}</span>` : ''}</div>` : ''}`;
 }
 function topicPop() {
   return `<div class="popover" style="left:0;width:270px;padding:8px">
@@ -1807,7 +1820,7 @@ const A = {
     act('archiveTopic', {}).then(ok => ok && toast('主题已归档，可以在主题列表里恢复', 'archive'));
   },
   bgtoggle: () => { const on = !D.agent.background?.enabled; act('setBackground', { enabled: on }).then(ok => ok && toast(on ? '后台运行已开启' : '后台运行已关闭')); },
-  bgagent: v => { U.bgModel = null; act('setBackground', { agent: v }); },
+  bgagent: v => { U.bgModel = null; U.bgCustom = false; act('setBackground', { agent: v }); },
   bgretry: () => act('retryBackground'),
   showarch: () => { U.showArch = !U.showArch; render(); },
   unarchive: v => { U.pop = null; U.setId = null; U.lessonId = null; U.showSetup = false; U.reviewing = false; U.idx = {}; U.planSel = null; U.kpOpen = null; U.kpEdit = false; U.view = 'today'; act('archiveTopic', { id: v, archived: false }).then(ok => ok && toast('主题已恢复')); },
@@ -2015,7 +2028,15 @@ function syncInput(t) {
     if (v > 0) { U.cfg.count = v; const s = document.getElementById('goSum'); if (s) s.textContent = `将生成 ${v} 道题`; document.querySelectorAll('.seg button[data-k="count"]').forEach(b => b.classList.remove('on')); }
   }
 }
-/** 后台用的模型：改完（回车或点到别处）才保存；服务不认的名字会提示，输入框恢复原样。 */
+/** 模型选单：选「自定义…」只是把输入框露出来，其余的马上保存。 */
+function pickBgModel(v) {
+  U.bgModel = null;
+  if (v === '__custom') { U.bgCustom = true; render(); document.getElementById('bgModel')?.focus(); return; }
+  U.bgCustom = false;
+  if (v === (D.agent.background?.model || '')) return render();
+  act('setBackground', { agent: D.agent.background.agent, model: v }).then(ok => ok && toast(v ? '模型已更换' : '已改回默认模型'));
+}
+/** 自定义的模型名：改完（回车或点到别处）才保存；服务不认的名字会提示，输入框恢复原样。 */
 function saveBgModel(v) {
   U.bgModel = null;
   if (v.trim() === (D.agent.background?.model || '')) return render();
@@ -2025,6 +2046,7 @@ document.addEventListener('input', e => { if (e.target.id === 'bgModel') U.bgMod
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'bgModel') saveBgModel(t.value);
+  else if (t.id === 'bgPick') pickBgModel(t.value);
   else if (t.id === 'countInput') render();
   else if (t.id === 'ntLang') U.nt.lang = t.value;
   else if (t.id === 'tdPlacement') U.td.placement = t.checked;

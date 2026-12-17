@@ -9,6 +9,10 @@ if (argv[0] === 'login') {
   console.error(how || 'Logged in using ChatGPT');
   process.exit(0);
 }
+if (argv[0] === 'debug' && argv[1] === 'models') {   // 模型目录：一个藏起来的、两个列出来的（按 priority 排）
+  console.log(JSON.stringify({ models: [{ slug: 'gpt-hidden', display_name: 'Hidden', visibility: 'hide', priority: 1 }, { slug: 'gpt-b', display_name: 'GPT-B', visibility: 'list', priority: 3 }, { slug: 'gpt-a', display_name: 'GPT-A', visibility: 'list', priority: 2 }, { slug: 'bad name', visibility: 'list' }] }));
+  process.exit(0);
+}
 const all = f => argv.flatMap((a, i) => (a === f ? [argv[i + 1]] : []));
 const conf = Object.fromEntries(all('-c').map(kv => { const i = kv.indexOf('='); return [kv.slice(0, i), kv.slice(i + 1)]; }));
 const val = k => JSON.parse(conf[k]);

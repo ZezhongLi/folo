@@ -11,7 +11,15 @@
 //   loginRe limitRe modelRe   从输出里认出：没登录、额度用完、模型名不对
 //   errorText(out)      输出里哪些是它自己报的错（工具调用的内容里有学习者的文字，不能拿来判断）
 //   precheck(ctx)       启动前的检查：返回 null，或者 { kind, why }
-//   launch(ctx)         返回 { args, stdin? }。ctx.plain：学习者在那个工具里设的默认模型不能用，这次别用它
+//   launch(ctx)         返回 { args, stdin?, model }。ctx.plain：学习者在那个工具里设的默认模型不能用，这次别用它。
+//                       model：这次实际交给它的模型名（什么都没交就是空字符串）
+//
+// 模型选单（每个 AI 工具自己说有哪些模型；说不出来的，页面上只有「默认」和「自定义…」）：
+//   models(ctx)         马上能给出的模型列表 [{ id, label }]，不含「默认」；不知道就返回 null
+//   catalog             可选：{ args, parse(stdout) }，用这个命令在后台取最新的列表，取到了就代替 models(ctx)
+//   defaultModel(ctx)   可选：不选模型时它会用哪个（能从设置里看出来的话）
+//   reported(line)      可选：从它输出的一行里认出这次实际用的模型 id，认不出返回 null
+//   pretty(id)          可选：模型 id 的好读名字，例如 claude-opus-5-5 → Opus 5.5
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,6 +32,8 @@ export function cleanModel(v) {
   const s = String(v ?? '').trim();
   return !s ? '' : MODEL_RE.test(s) ? s : null;
 }
+const json = line => { try { return JSON.parse(line); } catch { return undefined; } };
+const cap = w => w.charAt(0).toUpperCase() + w.slice(1);
 
 // ---------- Claude Code ----------
 // Claude Code 文档里的认证优先级：云厂商开关 > ANTHROPIC_AUTH_TOKEN > ANTHROPIC_API_KEY > apiKeyHelper
@@ -41,7 +51,6 @@ const claude = {
   loginRe: /not logged in|please run \/login|login expired|failed to authenticate|claude auth login|authentication_failed|invalid api key|oauth token (has )?expired/i,
   limitRe: /hit your [a-z ]*limit|usage limit|rate_limit|billing_error|credit balance is too low/i,
   modelRe: /unrecognized_model|issue with the selected model/i,
-  errorText: out => out,
   /** 设置文件里如果配了 API Key，环境变量再干净也会按 API 计费——这种情况不启动。 */
   precheck({ root }) {
     const files = [path.join(os.homedir(), '.claude', 'settings.json'), path.join(root, '.claude', 'settings.json'), path.join(root, '.claude', 'settings.local.json')];
@@ -54,11 +63,36 @@ const claude = {
     }
     return null;
   },
+  // stream-json 的每一行是一个事件。工具调用的结果里有学习者的文字，不能拿来判断，
+  // 所以只看最后的 result（-p 模式下出错时错误就在这里）、事件上的 error 字段，和不是 JSON 的行。
+  errorText(out) {
+    const keep = [];
+    for (const line of String(out).split('\n')) {
+      const j = json(line);
+      if (j === undefined) keep.push(line);
+      else if (j && typeof j === 'object') {
+        if (j.type === 'result' && typeof j.result === 'string') keep.push(j.result);
+        if (typeof j.error === 'string') keep.push(j.error);
+      }
+    }
+    return keep.join('\n');
+  },
+  /** Claude Code 没有列出模型的命令；它的别名永远指向那一系列最新的模型，所以写死这几个就够了。 */
+  models: () => [['fable', 'Fable'], ['opus', 'Opus'], ['sonnet', 'Sonnet'], ['haiku', 'Haiku']].map(([id, label]) => ({ id, label })),
+  /** 启动后第一批事件里的 init 会写明别名换成了哪个模型，在调用模型之前就有。 */
+  reported(line) {
+    const j = json(line);
+    return j?.type === 'system' && j.subtype === 'init' && typeof j.model === 'string' ? j.model : null;
+  },
+  pretty(id) {
+    const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i.exec(id);
+    return m ? `${cap(m[1].toLowerCase())} ${m[2]}${m[3] ? `.${m[3]}` : ''}${m[4] ? ' (1M)' : ''}` : id;
+  },
   launch({ prompt, mcp, tools, model, runtimeDir }) {
     const cfg = path.join(runtimeDir, 'background-mcp.json');
     fs.mkdirSync(runtimeDir, { recursive: true });
     fs.writeFileSync(cfg, JSON.stringify({ mcpServers: { folo: mcp } }, null, 2));
-    return { args: ['-p', prompt, '--mcp-config', cfg, '--strict-mcp-config', '--allowedTools', ...tools.map(t => `mcp__folo__${t}`), '--output-format', 'json', '--no-session-persistence', ...(model ? ['--model', model] : [])] };
+    return { model, args: ['-p', prompt, '--mcp-config', cfg, '--strict-mcp-config', '--allowedTools', ...tools.map(t => `mcp__folo__${t}`), '--output-format', 'stream-json', '--verbose', '--no-session-persistence', ...(model ? ['--model', model] : [])] };
   },
 };
 
@@ -80,6 +114,15 @@ function codexDefaults(env) {
     if (get('model_provider') && get('model_provider') !== 'openai') return {};
     return { model: cleanModel(get('model')) || '', effort: /^[a-z]+$/.test(get('model_reasoning_effort')) ? get('model_reasoning_effort') : '' };
   } catch { return {}; }
+}
+/** Codex 的模型目录（`codex debug models` 的输出，或者它存的 models_cache.json）里，选单上该有的那些。 */
+export function codexCatalog(d) {
+  const list = (Array.isArray(d?.models) ? d.models : [])
+    .filter(m => m && typeof m === 'object' && m.visibility !== 'hide' && cleanModel(m.slug))
+    .sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0))
+    .slice(0, 30)
+    .map(m => ({ id: m.slug, label: String(typeof m.display_name === 'string' && m.display_name.trim() ? m.display_name : m.slug).slice(0, 60) }));
+  return list.length ? list : null;
 }
 const codex = {
   id: 'codex', label: 'Codex', cmd: 'codex', cmdEnv: 'FOLO_CODEX_CMD', signIn: 'codex login',
@@ -107,10 +150,14 @@ const codex = {
     if (/api key/i.test(text)) return { kind: 'apikey', why: 'codex is logged in with an API key' };
     return null;
   },
+  models: ({ env }) => codexCatalog(readJson(path.join(codexHome(env), 'models_cache.json'), null)),
+  catalog: { args: ['debug', 'models'], parse: out => codexCatalog(JSON.parse(out)) },   // 要联网，一秒多
+  defaultModel: ({ env }) => codexDefaults(env).model || '',
   launch({ prompt, mcp, tools, model, env, root, plain }) {
     const local = LOCAL_MODEL.exec(model), d = model || plain ? {} : codexDefaults(env);
     const c = kv => ['-c', kv];
     return {
+      model: model || d.model || '',
       stdin: prompt,
       args: [
         'exec', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only', '--cd', root,
@@ -153,7 +200,7 @@ export function agentMessage(agent, kind, { model = '' } = {}) {
     login: `${label} 没有登录。请在终端里运行 ${signIn} 登录一次。`,
     limit: `${label} 的用量额度用完了，额度恢复后会自动重试。`,
     apikey: `${label} 配置了 API Key，后台运行会按 API 计费，所以没有启动。`,
-    model: model ? `${label} 不能用「${model}」这个模型。换一个，或者留空用默认的。` : `${label} 不能用默认的模型。请填一个它支持的模型。`,
+    model: model ? `${label} 不能用「${model}」这个模型。换一个，或者选「默认」。` : `${label} 不能用默认的模型。请选一个它支持的模型。`,
     timeout: `${label} 启动后一直没有响应，稍后会自动重试。`,
   }[kind] || `${label} 没有处理完就退出了，稍后会自动重试。`;
 }

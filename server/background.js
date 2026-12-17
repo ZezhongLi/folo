@@ -6,7 +6,7 @@
 //   - 终端里的 /learn 会话永远优先：它一出现，后台进程做完手上的事件就退出；
 //   - 只用那个 AI 工具自己的订阅登录，启动子进程前把会切到 API Key 计费的环境变量都去掉；
 //   - 启动失败（没装、没登录、额度用完、中途退出）时事件放回队列，在页面上说明原因，并且退避重试，不会连续重启。
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,6 +18,25 @@ import { AGENTS, agentMessage, childEnv, cleanModel, hasCommand } from './agents
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 export { isBg, childEnv };
+
+const OUT_MAX = 20_000;   // 子进程输出留最后这么多字，出错时拿来判断原因
+
+/** 把一路输出切成整行交给 onLine。超长的一行（多半是工具结果）整行丢掉，免得半截内容被当成一行。 */
+function lineReader(onLine) {
+  let part = '', over = false;
+  const read = d => {
+    part += d;
+    for (let i; (i = part.indexOf('\n')) >= 0;) {
+      const line = part.slice(0, i);
+      part = part.slice(i + 1);
+      if (!over) onLine(line);
+      over = false;
+    }
+    if (part.length > OUT_MAX) { part = ''; over = true; }
+  };
+  read.flush = () => { if (part && !over) onLine(part); part = ''; };
+  return read;
+}
 
 const num = (name, d) => { const v = Number(process.env[name]); return Number.isFinite(v) && process.env[name] !== undefined && process.env[name] !== '' ? v : d; };
 
@@ -38,6 +57,8 @@ export class Background {
     this.retryAt = 0;
     this.error = null;
     this.plain = new Set();   // 学习者自己设的默认模型用不了的 AI 工具：改用它自带的默认模型
+    this.used = new Map();    // 「AI 工具 + 选单上选的」→ 上次实际用的模型 id
+    this.catalogs = {};       // AI 工具 → { list, at, loading }：后台取到的模型列表
     this.seq = 0;
     this.timer = setInterval(() => { try { this.tick(); } catch (e) { this.log(`tick error: ${e.message}`); } }, Math.max(50, Math.min(1000, this.graceMs / 2)));
     this.timer.unref?.();
@@ -78,10 +99,42 @@ export class Background {
     if (this.run) return waiting ? 'online' : 'busy';
     return this.enabled && !this.error ? 'standby' : 'offline';
   }
+  /** 模型选单的选项（不含「默认」和「自定义…」）。有 catalog 的工具，在后台隔一阵取一次最新的。 */
+  models(agent) {
+    const c = (this.catalogs[agent.id] ||= { list: null, at: 0, loading: false });
+    if (agent.catalog && this.enabled && !c.loading && Date.now() - c.at > 10 * 60_000 && this.installed(agent)) this.fetchCatalog(agent, c);
+    if (c.list) return c.list;
+    try { return agent.models?.({ env: childEnv() }) || []; } catch { return []; }
+  }
+  fetchCatalog(agent, c) {
+    c.loading = true;
+    c.at = Date.now();
+    execFile(this.command(agent), agent.catalog.args, { env: childEnv(), timeout: 15_000, maxBuffer: 16 << 20 }, (err, stdout) => {
+      c.loading = false;
+      let list = null;
+      if (!err) { try { list = agent.catalog.parse(stdout); } catch { /* 输出格式变了：用 models() 的 */ } }
+      if (!list) return this.log(`${agent.id}: could not list models (${err ? err.message.split('\n')[0] : 'unreadable output'})`);
+      if (JSON.stringify(list) !== JSON.stringify(c.list)) { c.list = list; this.app.changed(); }
+    });
+  }
+  /** 模型 id 在页面上叫什么：列表里有就用列表的名字，没有就让 AI 工具起一个好读的。 */
+  label(agent, id) {
+    const hit = this.models(agent).find(m => m.id.toLowerCase() === id.toLowerCase());
+    return hit ? hit.label : agent.pretty?.(id) || id;
+  }
+  /** 选单上的这一项（空字符串是「默认」）实际用的是哪个模型 id：正在跑的进程报的，或者上次记下的；还没跑过就是空。 */
+  usedModel(agent, choice) {
+    const r = this.run;
+    return (r && r.agent === agent && r.model === choice && r.actual) || this.used.get(`${agent.id}\n${choice}`) || '';
+  }
   info() {
-    const agent = this.agent();
+    const agent = this.agent(), model = this.model(agent), actualId = this.usedModel(agent, model);
+    const label = id => (id ? this.label(agent, id) : '');
     return {
-      agent: agent.id, model: this.model(agent),
+      agent: agent.id, model,
+      models: this.models(agent),
+      defaultModel: label(this.usedModel(agent, '') || agent.defaultModel?.({ env: childEnv() }) || ''),   // 「默认」是哪个：跑过就用跑出来的，没跑过看它自己的设置；都不知道就是空
+      actual: actualId ? { id: actualId, label: label(actualId) } : null,   // 选的这一项真正跑起来用的是哪个模型
       agents: Object.values(AGENTS).map(a => ({ id: a.id, label: a.label, installed: this.installed(a) })),
       enabled: this.enabled, running: !!this.run, starting: !!this.run && !this.run.connected,
       error: this.error ? { kind: this.error.kind, message: this.error.message } : null,
@@ -178,16 +231,33 @@ export class Background {
     const port = Number(new URL(app.url).port);
     const mcp = { command: process.execPath, args: [path.join(HERE, 'index.js'), '--workspace', root, '--port', String(port)], env: { FOLO_AGENT_ID: id } };
     const tools = toolsFor(app, { background: true }).map(t => t.name);
-    const { args, stdin } = agent.launch({ prompt: this.prompt(), mcp, tools, model, env, root, plain: this.plain.has(agent.id), runtimeDir: app.store.p('.folo') });
-    const r = this.run = { id, agent, model, startedAt: Date.now(), connected: false, handled: 0, out: '' };
+    const { args, stdin, model: passed } = agent.launch({ prompt: this.prompt(), mcp, tools, model, env, root, plain: this.plain.has(agent.id), runtimeDir: app.store.p('.folo') });
+    const r = this.run = { id, agent, model, actual: passed || '', startedAt: Date.now(), connected: false, handled: 0, out: [], outLen: 0 };
+    if (passed) this.used.set(`${agent.id}\n${model}`, passed);
     this.log(`${id} starting: ${cmd}${model ? ` (model ${model})` : ''}`);
     try {
       r.child = spawn(cmd, args, { cwd: root, env: { ...env, FOLO_AGENT_ID: id }, stdio: [stdin ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
     } catch (e) { r.spawnError = e; r.child = { kill() {} }; setImmediate(() => this.onExit(r, null, null)); app.changed(); return; }
-    const keep = d => { r.out = (r.out + d).slice(-20_000); };
+    const keep = line => {
+      r.out.push(line);
+      r.outLen += line.length + 1;
+      while (r.outLen > OUT_MAX && r.out.length > 1) r.outLen -= r.out.shift().length + 1;
+    };
+    const fromOut = line => {
+      keep(line);
+      const m = !r.reported && agent.reported?.(line);
+      if (m && cleanModel(m)) {
+        r.reported = true;
+        r.actual = m;
+        this.used.set(`${agent.id}\n${model}`, m);
+        this.log(`${id} model: ${m}`);
+        app.changed();
+      }
+    };
+    r.readers = [lineReader(fromOut), lineReader(keep)];
     if (stdin) { r.child.stdin.on('error', () => { /* 进程没起来：下面的 error / exit 会处理 */ }); r.child.stdin.end(stdin); }
-    r.child.stdout.on('data', keep);
-    r.child.stderr.on('data', keep);
+    r.child.stdout.on('data', r.readers[0]);
+    r.child.stderr.on('data', r.readers[1]);
     r.child.on('error', e => { r.spawnError = e; this.onExit(r, null, null); });   // 命令不存在时只有 error，没有 exit
     r.child.on('exit', (code, sig) => this.onExit(r, code, sig));
     app.changed();
@@ -197,7 +267,8 @@ export class Background {
     r.done = true;
     if (this.run === r) this.run = null;
     const held = [...(r.dropped || []), ...this.app.releaseBackground(r.id)];
-    const said = r.agent.errorText(r.out);
+    for (const read of r.readers || []) read.flush();
+    const said = r.agent.errorText(r.out.join('\n'));
     this.log(`${r.id} exited code=${code} signal=${sig} handled=${r.handled} held=${held.length}${r.spawnError ? ` error=${r.spawnError.message}` : ''}${said ? `\n  output: ${said.slice(-600).replace(/\s+/g, ' ')}` : ''}`);
     let kind = r.fail || null;
     if (r.spawnError) kind = r.spawnError.code === 'ENOENT' ? 'missing' : 'crash';

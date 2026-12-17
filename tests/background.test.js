@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AGENTS, childEnv, cleanModel } from '../server/agents.js';
+import { AGENTS, childEnv, cleanModel, codexCatalog } from '../server/agents.js';
 import { agentName } from '../server/util.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -74,6 +74,8 @@ test('off by default; when on, a pending request starts one background run that 
   const first = b.starts()[0];
   assert.equal(first.print, true);
   assert.equal(first.strict, true);
+  assert.equal(first.format, 'stream-json');            // so the run says which model it is on before it does any work
+  assert.equal(first.verbose, true);                    // claude -p refuses stream-json without --verbose
   assert.equal(first.tools, 18);                       // every folo tool is allowed (15 + 3 for reading sources), nothing else — not add_source, which is for the terminal only
   assert.equal(first.promptHasSkill, true);            // the /learn skill text is the prompt
   assert.equal(fs.realpathSync(first.cwd), fs.realpathSync(b.ws));
@@ -81,9 +83,11 @@ test('off by default; when on, a pending request starts one background run that 
   assert.equal(first.oauth, 'subscription-token');
   assert.match(first.id, /^bg-/);
 
-  // 在等下一个请求时：在线，而且标明是后台
+  // 在等下一个请求时：在线，而且标明是后台；没选模型，页面知道「默认」这次是哪个
   st = await b.until(s => s.agent.status === 'online', 'background agent waiting');
   assert.equal(st.agent.kind, 'background');
+  assert.deepEqual(st.agent.background.actual, { id: 'claude-sonnet-9-1', label: 'Sonnet 9.1' });
+  assert.equal(st.agent.background.defaultModel, 'Sonnet 9.1');
 
   // 确认知识点树 → 计划；再建一组练习 → 题目出来了，全程没有终端
   await b.act('confirmSyllabus');
@@ -256,6 +260,8 @@ test('Codex can be the background agent: locked down to Folo tools, with its own
   st = (await b.act('setBackground', { agent: 'codex' })).state;
   assert.equal(st.agent.background.agent, 'codex');
   assert.equal(st.agent.background.enabled, false);    // choosing does not switch it on
+  assert.equal(st.agent.background.defaultModel, 'gpt-mine');   // what Default means, read from the learner's Codex settings
+  assert.equal(st.agent.background.actual, null);                // …but nothing has run, so nothing is shown as used
   await b.act('setBackground', { enabled: true });
   await b.act('createTopic', { title: 'Math' });
   st = await b.until(s => s.syllabus && s.agent.status === 'online', 'codex handled topic.create');
@@ -376,4 +382,65 @@ test('an AI tool that kills its MCP process does not leave the request it was wo
   const st = await b.until(s => s.pending[0]?.status === 'pending', 'the request is back in the queue');
   assert.equal(st.agent.status, 'offline');
   assert.match(out, /topic\.create/);
+});
+
+test('model picker: each tool lists its models, and the page learns which model a run really used', async t => {
+  const b = await boot(t, 12, { FOLO_CODEX_CMD: CODEX, FOLO_BG_IDLE_SEC: '30' });
+  let st = await b.state();
+  const bg = () => st.agent.background;
+  assert.deepEqual(bg().models.map(m => m.id), ['fable', 'opus', 'sonnet', 'haiku']);   // Claude Code: its aliases, always the newest of each
+  assert.equal(bg().actual, null);                      // nothing has run yet
+  assert.equal(bg().defaultModel, '');
+
+  // 存的是大写的 Opus（以前的输入框里这么写的）：照样交给它，页面上显示实际的模型
+  await b.act('setBackground', { enabled: true, model: 'Opus' });
+  await b.act('createTopic', { title: 'Math' });
+  st = await b.until(s => s.agent.background.actual?.id === 'claude-opus-9-9', 'the model claude reported');
+  assert.deepEqual(bg().actual, { id: 'claude-opus-9-9', label: 'Opus 9.9' });
+  assert.equal(bg().running, true);
+  assert.equal(b.starts()[0].model, 'Opus');
+  assert.match(fs.readFileSync(path.join(b.ws, '.folo', 'background.log'), 'utf8'), /bg-1-\S+ model: claude-opus-9-9/);
+  assert.equal(bg().defaultModel, '');                  // what Default means is still unknown
+
+  // Codex：模型列表来自它自己的目录，藏起来的和名字不对的不要，按 priority 排
+  st = (await b.act('setBackground', { agent: 'codex' })).state;
+  st = await b.until(s => s.agent.background.models.length === 2, 'the codex catalog');
+  assert.deepEqual(bg().models, [{ id: 'gpt-a', label: 'GPT-A' }, { id: 'gpt-b', label: 'GPT-B' }]);
+  st = (await b.act('setBackground', { model: 'gpt-b' })).state;
+  await b.act('chat', { text: 'hi' });
+  st = await b.until(s => s.agent.background.running && s.agent.background.actual, 'codex running');
+  assert.deepEqual(bg().actual, { id: 'gpt-b', label: 'GPT-B' });   // Codex does not report it; the one we passed is what it used
+
+  // 换回 Claude Code：上次选的 Opus 还记得，实际模型也还在
+  st = (await b.act('setBackground', { agent: 'claude' })).state;
+  assert.equal(bg().model, 'Opus');
+  assert.deepEqual(bg().actual, { id: 'claude-opus-9-9', label: 'Opus 9.9' });
+
+  // stream-json 里有工具结果，学习者写的字不能被当成「没登录」
+  await b.act('setBackground', { enabled: false });
+  await b.until(s => !s.agent.background.running, 'the run to stop');
+  b.mode('misleading');
+  await b.act('setBackground', { enabled: true });
+  await b.act('chat', { text: 'how do I fix "not logged in"?' });
+  st = await b.until(s => s.agent.background.error, 'the misleading run to fail');
+  assert.equal(bg().error.kind, 'crash');
+});
+
+test('model names: Claude ids read nicely, Codex catalog is filtered, and only real errors count in Claude output', () => {
+  const c = AGENTS.claude;
+  for (const [id, shown] of [['claude-opus-5-5', 'Opus 5.5'], ['claude-sonnet-4-5-20250929', 'Sonnet 4.5'], ['claude-opus-4-20250514', 'Opus 4'], ['claude-fable-5-2[1m]', 'Fable 5.2 (1M)'], ['my-model', 'my-model']]) assert.equal(c.pretty(id), shown);
+  assert.equal(c.reported('{"type":"system","subtype":"init","model":"claude-opus-5-5"}'), 'claude-opus-5-5');
+  for (const no of ['{"type":"system","subtype":"hook_started"}', 'not json', '{"type":"assistant","model":"x"}']) assert.equal(c.reported(no), null);
+  const out = [
+    '{"type":"user","message":{"content":[{"type":"tool_result","content":"Not logged in · Please run /login and usage limit"}]}}',
+    '{"type":"assistant","message":{"content":[{"type":"text","text":"You\'ve hit your session limit"}]}}',
+    '{"type":"assistant","error":"authentication_failed","message":{}}',
+    '{"type":"result","result":"done"}',
+    '[claude-code:unrecognized_model] {"model":"x"}',
+  ].join('\n');
+  assert.equal(c.errorText(out), 'authentication_failed\ndone\n[claude-code:unrecognized_model] {"model":"x"}');
+  assert.equal(codexCatalog({ models: [{ slug: 'a', visibility: 'hide' }, { slug: 'b', priority: 2 }, { slug: 'c', display_name: 'C', priority: 1 }, { slug: '--x' }, null] }).map(m => m.label).join(), 'C,b');
+  for (const bad of [null, {}, { models: 'x' }, { models: [] }]) assert.equal(codexCatalog(bad), null);
+  assert.equal(AGENTS.claude.launch({ prompt: 'p', mcp: {}, tools: [], model: 'opus', runtimeDir: fs.mkdtempSync(path.join(os.tmpdir(), 'folo-l-')) }).model, 'opus');
+  assert.equal(AGENTS.codex.launch({ prompt: 'p', mcp: { command: 'n', args: [], env: {} }, tools: [], model: '', env: { CODEX_HOME: '/nonexistent' }, root: '/w' }).model, '');
 });

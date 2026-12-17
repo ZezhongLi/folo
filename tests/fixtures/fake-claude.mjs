@@ -5,10 +5,13 @@ import { play } from './fake-agent.mjs';
 
 const argv = process.argv.slice(2);
 const after = f => argv[argv.indexOf(f) + 1];
+const model = argv.includes('--model') ? after('--model') : null;
+// 像真的那样，stream-json 的第一批事件里有 init，写明别名换成了哪个模型：opus → claude-opus-9-9，没给模型 → claude-sonnet-9-1
+if (after('--output-format') === 'stream-json') console.log(JSON.stringify({ type: 'system', subtype: 'init', model: model ? `claude-${model.toLowerCase()}-9-9` : 'claude-sonnet-9-1' }));
 await play({
   cfg: JSON.parse(fs.readFileSync(after('--mcp-config'), 'utf8')).mcpServers.folo,
   start: {
-    agent: 'claude', print: argv[0] === '-p', strict: argv.includes('--strict-mcp-config'), model: argv.includes('--model') ? after('--model') : null,
+    agent: 'claude', print: argv[0] === '-p', strict: argv.includes('--strict-mcp-config'), model, format: after('--output-format'), verbose: argv.includes('--verbose'),
     tools: argv.filter(a => a.startsWith('mcp__folo__')).length, promptHasSkill: /wait_for_event/.test(argv[1] || ''),
     oauth: process.env.CLAUDE_CODE_OAUTH_TOKEN || null,
   },

@@ -155,11 +155,33 @@ def boxed(label, color=ACCENT, size=30, pad=0.25, code=True):
     return VGroup(r, t)
 
 
+# Layout check: after every animation, the texts on screen must not touch each other, leave the frame or sit in
+# the bottom strip where the player shows subtitles. The author only sees a few frames (and a background run sees
+# none), so the geometry is checked here and every problem is reported with the texts it involves.
+_TEXT_TYPES = tuple(t for t in (globals().get(n) for n in ("Text", "MarkupText", "Paragraph", "SingleStringMathTex")) if isinstance(t, type))
+_SUBTITLE_TOP = -2.7   # the bottom strip (y below this) belongs to the subtitles
+_SLACK = 0.05          # glyph boxes may touch by this much (units) before it counts
+
+
+def _folo_label(t):
+    s = getattr(t, "original_text", None) or getattr(t, "text", None) or getattr(t, "tex_string", None) or type(t).__name__
+    s = " ".join(str(s).split())
+    return f'"{s[:40]}…"' if len(s) > 40 else f'"{s}"'
+
+
+def _folo_visible(t):
+    try:
+        return t.width > 1e-3 and any(m.get_fill_opacity() > 0.05 or m.get_stroke_opacity() > 0.05 for m in t.family_members_with_points())
+    except Exception:
+        return False
+
+
 class LessonScene(Scene):
     """Base class for a lesson video: self.chapter(title) starts each part, self.say(text) speaks a line (and subtitles it)."""
 
     def setup(self):
-        self._folo = {"chapters": [], "captions": [], "says": [], "duration": 0}
+        self._folo = {"chapters": [], "captions": [], "says": [], "duration": 0, "layout": []}
+        self._folo_layout_seen = set()
         self._folo_out = os.environ.get("FOLO_VIDEO_OUT") or ""
         self._folo_voice = os.environ.get("FOLO_VOICE_DIR") or ""   # spoken lines made by the server, one file per line
         self._folo_plan = os.environ.get("FOLO_SAY") == "plan"      # rehearsal: only collect the lines to speak
@@ -175,6 +197,54 @@ class LessonScene(Scene):
                 pass
         return rerun
 
+    def play(self, *args, **kwargs):
+        super().play(*args, **kwargs)
+        self._folo_check_layout()
+
+    def _folo_texts(self):
+        found = []
+
+        def walk(m):
+            if isinstance(m, _TEXT_TYPES):
+                found.append(m)
+                return
+            for s in m.submobjects:
+                walk(s)
+
+        for m in self.mobjects:
+            walk(m)
+        return [t for t in found if _folo_visible(t)]
+
+    def _folo_layout_problem(self, key, message):
+        if key in self._folo_layout_seen or len(self._folo["layout"]) >= 8:
+            return
+        self._folo_layout_seen.add(key)
+        n = len(self._folo["chapters"])
+        where = f'chapter {n} "{self._folo["chapters"][-1]["title"]}"' if n else "before the first chapter"
+        self._folo["layout"].append(f"{where}: {message}")
+        self._folo_flush()
+
+    def _folo_check_layout(self):
+        """Record texts that overlap, leave the frame or sit in the subtitle strip (see _TEXT_TYPES above)."""
+        if self._folo_plan or not self._folo_out:
+            return
+        try:
+            texts = self._folo_texts()
+            w, h = config.frame_width / 2, config.frame_height / 2
+            box = [(t, t.get_left()[0], t.get_right()[0], t.get_bottom()[1], t.get_top()[1]) for t in texts]
+            for t, l, r, b, top in box:
+                if l < -w - _SLACK or r > w + _SLACK or top > h + _SLACK:
+                    self._folo_layout_problem(("off", _folo_label(t)), f"text {_folo_label(t)} runs off the screen")
+                elif b < _SUBTITLE_TOP - _SLACK:
+                    self._folo_layout_problem(("strip", _folo_label(t)), f"text {_folo_label(t)} reaches into the bottom strip (y below {_SUBTITLE_TOP}) where subtitles go")
+            for i, (t1, l1, r1, b1, top1) in enumerate(box):
+                for t2, l2, r2, b2, top2 in box[i + 1:]:
+                    if min(r1, r2) - max(l1, l2) > _SLACK and min(top1, top2) - max(b1, b2) > _SLACK:
+                        a, c = sorted((_folo_label(t1), _folo_label(t2)))
+                        self._folo_layout_problem(("overlap", a, c), f"text {a} overlaps text {c}")
+        except Exception:   # the check must never break a render
+            pass
+
     def _folo_now(self):
         return round(float(self.renderer.time), 2)
 
@@ -186,6 +256,7 @@ class LessonScene(Scene):
 
     def _folo_snap(self):
         """Save the frame on screen now, so the author can check the layout (at most 12 per video)."""
+        self._folo_check_layout()
         n = len(self._folo["chapters"])
         if self._folo_plan or not self._folo_out or n == 0 or not self.mobjects or self._folo_frames >= 12:
             return

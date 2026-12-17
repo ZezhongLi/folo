@@ -273,6 +273,17 @@ test('a real render with Manim, when it is installed: chapters, captions, frames
   assert.equal(fs.existsSync(path.join(dir, 'bad.mp4')), false);
 });
 
+test('a real render refuses a film whose texts overlap or sit in the subtitle strip, and says which texts', { skip: !detectVideo(process.env, { fresh: true }).available && 'Manim is not installed' }, async t => {
+  const dir = tmp(t), env = { ...process.env, FOLO_VIDEO_VOICE: 'off' };
+  const code = GOOD.replace(/self\.wait\(2\)/g, 'self.wait(11)').replace('self.play(Write(mono("b = a")))',
+    'self.play(Write(mono("b = a  # one list", size=32).move_to(LEFT * 1)), Write(text("two names for it", size=32).move_to(RIGHT * 1)))\n        self.play(FadeIn(text("down here", size=30).to_edge(DOWN, buff=0.3)))');
+  const r = await renderVideo({ code, dir, name: 'kp', env });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /text collides on screen: chapter 1 "Surprise": text "b = a # one list" overlaps text "two names for it"/);
+  assert.match(r.error, /text "down here" reaches into the bottom strip/);
+  assert.equal(fs.existsSync(path.join(dir, 'kp.mp4')), false);
+});
+
 test('narration: the voice setting is read strictly, and a spoken video is as long as its lines', { skip: (process.platform !== 'darwin' || !detectVideo(process.env, { fresh: true }).available) && 'needs macOS and Manim' }, async t => {
   assert.equal(detectNarration({ FOLO_VIDEO_VOICE: '' }).engine, 'off');
   assert.equal(detectNarration({ FOLO_VIDEO_VOICE: 'edge:zh-CN-X; rm -rf /' }).engine, 'off');

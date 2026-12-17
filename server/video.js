@@ -185,7 +185,8 @@ function cleanMeta(raw) {
   const duration = num(raw?.duration);
   const captions = (Array.isArray(raw?.captions) ? raw.captions : []).slice(0, 80).map(c => ({ start: num(c?.start), end: c?.end == null ? duration : num(c.end), text: str(c?.text, 200) })).filter(c => c.text && c.end > c.start);
   const says = (Array.isArray(raw?.says) ? raw.says : []).map(x => ({ text: String(x?.text ?? '').trim(), voiced: !!x?.voiced })).filter(x => x.text);
-  return { chapters, captions, duration, says };
+  const layout = (Array.isArray(raw?.layout) ? raw.layout : []).slice(0, 8).map(x => str(x, 240)).filter(Boolean);
+  return { chapters, captions, duration, says, layout };
 }
 
 function findFile(dir, name) {
@@ -268,7 +269,7 @@ export async function renderVideo({ code, dir, name, signal, onChapter, onStage,
     if (!res.ok) return res;
     const mp4 = findFile(path.join(work, 'media'), 'Lesson.mp4');
     if (!mp4) return { ok: false, error: 'Manim finished but produced no video. Make sure construct() plays at least one animation.' };
-    const { says, ...meta } = readMeta();
+    const { says, layout, ...meta } = readMeta();
     if (voice && !says.some(x => x.voiced)) { voice = null; voiceFailed = true; }
     const size = fs.statSync(mp4).size;
     const problems = [];
@@ -276,6 +277,7 @@ export async function renderVideo({ code, dir, name, signal, onChapter, onStage,
     if (meta.duration < VIDEO_LIMITS.seconds[0]) problems.push(`the video is only ${Math.round(meta.duration)} seconds long; aim for 60-120 seconds (more self.say() lines, and self.hold() after each one)`);
     if (meta.duration > VIDEO_LIMITS.seconds[1]) problems.push(`the video is ${Math.round(meta.duration)} seconds long; keep it under ${VIDEO_LIMITS.seconds[1]} seconds (aim for 60-120)`);
     if (!meta.captions.length) problems.push('the video has no narration; call self.say("...") in every chapter');
+    if (layout.length) problems.push(`text collides on screen: ${layout.join('; ')}. Keep each text clear of the others (place it with next_to / arrange and a buff, split a long note into two lines, or scale_to_fit_width to the space it has), inside the screen and above the bottom strip`);
     if (size > VIDEO_LIMITS.bytes) problems.push(`the video file is too large (${Math.round(size / 1e6)} MB); make it shorter or simpler`);
     if (problems.length) return { ok: false, error: 'Rendered, but not saved: ' + problems.join('; ') + '.' };
     // 搬进学习文件夹：先写成临时名字再改名，页面不会读到写了一半的文件

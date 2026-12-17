@@ -403,7 +403,10 @@ test('model picker: each tool lists its models, and the page learns which model 
   // 设置里没写模型，「默认」由账号决定：服务问了 Claude Code 一次（读到 init 就停，不算一次运行），之后不再问
   st = await b.until(s => s.agent.background.defaultModel, 'what Default means');
   assert.equal(bg().defaultModel, 'Sonnet 9.1');
-  assert.equal(st.agent.background.models.length, 4);
+  st = (await b.act('setBackground', { model: '' })).state;
+  assert.equal(bg().defaultModel, 'Sonnet 9.1');
+  assert.equal(bg().actual, null);                       // asked, not used: nothing is shown as "last used"
+  st = (await b.act('setBackground', { model: 'Opus' })).state;
   const probes = b.log().filter(l => l.at === 'probe');
   assert.equal(probes.length, 1);
   assert.equal(probes[0].tools, '');                     // no tools at all, and no Folo MCP: it cannot do anything

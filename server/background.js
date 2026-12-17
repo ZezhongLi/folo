@@ -60,6 +60,7 @@ export class Background {
     this.used = new Map();    // 「AI 工具 + 选单上选的」→ 上次实际用的模型 id
     this.catalogs = {};       // AI 工具 → { list, at, loading }：后台取到的模型列表
     this.probing = false;     // 正在问 AI 工具它的「默认」是哪个模型
+    this.probed = new Map();  // AI 工具 → 问到的「默认」模型 id（只是问到的，不算用过）
     this.probeAfter = 0;
     this.seq = 0;
     this.timer = setInterval(() => { try { this.tick(); } catch (e) { this.log(`tick error: ${e.message}`); } }, Math.max(50, Math.min(1000, this.graceMs / 2)));
@@ -122,7 +123,7 @@ export class Background {
   /** 「默认」是哪个模型还不知道、而这个 AI 工具能问（probe）：启动它一下，读到模型就停。没问到的话半小时内不再问。 */
   probeDefault(agent) {
     const key = `${agent.id}\n`;
-    if (!agent.probe || this.used.has(key) || this.probing || this.run || !this.enabled || Date.now() < this.probeAfter || !this.installed(agent)) return;
+    if (!agent.probe || this.used.has(key) || this.probed.has(agent.id) || this.probing || this.run || !this.enabled || Date.now() < this.probeAfter || !this.installed(agent)) return;
     const cmd = this.command(agent), env = childEnv(), root = this.app.store.root;
     if (agent.precheck({ root, cmd, env, model: '' })) return;   // 会按 API 计费、没登录等：真启动时再报
     this.probing = true;
@@ -137,7 +138,7 @@ export class Background {
     const read = lineReader(line => {
       const m = agent.reported?.(line);
       if (!m || !cleanModel(m)) return;
-      if (!this.used.has(key)) { this.used.set(key, m); this.log(`${agent.id}: the default model is ${m}`); this.app.changed(); }
+      if (!this.probed.has(agent.id)) { this.probed.set(agent.id, m); this.log(`${agent.id}: the default model is ${m}`); this.app.changed(); }
       done();
     });
     try { child = spawn(cmd, agent.probe().args, { cwd: root, env, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { this.probing = false; return; }
@@ -164,7 +165,7 @@ export class Background {
     return {
       agent: agent.id, model,
       models: this.models(agent),
-      defaultModel: label(this.usedModel(agent, '') || agent.defaultModel?.({ env: childEnv() }) || ''),   // 「默认」是哪个：跑过就用跑出来的，没跑过看它自己的设置；都不知道就是空
+      defaultModel: label(this.usedModel(agent, '') || this.probed.get(agent.id) || agent.defaultModel?.({ env: childEnv() }) || ''),   // 「默认」是哪个：跑过就用跑出来的，没跑过看它自己的设置；都不知道就是空
       actual: actualId ? { id: actualId, label: label(actualId) } : null,   // 选的这一项真正跑起来用的是哪个模型
       agents: Object.values(AGENTS).map(a => ({ id: a.id, label: a.label, installed: this.installed(a) })),
       enabled: this.enabled, running: !!this.run, starting: !!this.run && !this.run.connected,

@@ -8,6 +8,11 @@ const after = f => argv[argv.indexOf(f) + 1];
 const model = argv.includes('--model') ? after('--model') : null;
 // 像真的那样，stream-json 的第一批事件里有 init，写明别名换成了哪个模型：opus → claude-opus-9-9，没给模型 → claude-sonnet-9-1
 if (after('--output-format') === 'stream-json') console.log(JSON.stringify({ type: 'system', subtype: 'init', model: model ? `claude-${model.toLowerCase()}-9-9` : 'claude-sonnet-9-1' }));
+if (!argv.includes('--mcp-config')) {   // 服务在问「默认」是哪个模型：只说 init，然后像真的一样接着干活，等着被停掉
+  fs.appendFileSync(process.env.FOLO_STUB_LOG, JSON.stringify({ at: 'probe', tools: after('--tools'), t: Date.now() }) + '\n');
+  await new Promise(r => setTimeout(r, 30_000));
+  process.exit(0);
+}
 await play({
   cfg: JSON.parse(fs.readFileSync(after('--mcp-config'), 'utf8')).mcpServers.folo,
   start: {

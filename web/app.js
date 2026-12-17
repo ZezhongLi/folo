@@ -452,7 +452,7 @@ function bgModelRow(bg) {
   const val = custom ? '__custom' : hit ? hit.id : '';
   const opts = [['', bg.defaultModel ? `默认 · ${bg.defaultModel}` : '默认'], ...list.map(m => [m.id, m.label]), ['__custom', '自定义…']];
   const a = bg.actual;
-  return `<div class="bgset"><label for="bgPick">模型</label><select id="bgPick">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+  return `<div class="bgset"><label for="bgPick">模型</label><span class="selwrap"><select id="bgPick">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>${ic('chev')}</span></div>
     ${custom ? `<div class="bgset"><span></span><input id="bgModel" value="${esc(U.bgModel ?? cur)}" placeholder="模型名，例如 ollama/qwen3" maxlength="100" spellcheck="false" autocomplete="off"></div>` : ''}
     ${a ? `<div class="bgnow faint">${bg.running ? '正在使用' : '上次使用'} ${esc(a.label)}${a.label.toLowerCase() !== a.id.toLowerCase() ? ` <span class="mono">${esc(a.id)}</span>` : ''}</div>` : ''}`;
 }

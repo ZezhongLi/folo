@@ -400,7 +400,15 @@ test('model picker: each tool lists its models, and the page learns which model 
   assert.equal(bg().running, true);
   assert.equal(b.starts()[0].model, 'Opus');
   assert.match(fs.readFileSync(path.join(b.ws, '.folo', 'background.log'), 'utf8'), /bg-1-\S+ model: claude-opus-9-9/);
-  assert.equal(bg().defaultModel, '');                  // what Default means is still unknown
+  // 设置里没写模型，「默认」由账号决定：服务问了 Claude Code 一次（读到 init 就停，不算一次运行），之后不再问
+  st = await b.until(s => s.agent.background.defaultModel, 'what Default means');
+  assert.equal(bg().defaultModel, 'Sonnet 9.1');
+  assert.equal(st.agent.background.models.length, 4);
+  const probes = b.log().filter(l => l.at === 'probe');
+  assert.equal(probes.length, 1);
+  assert.equal(probes[0].tools, '');                     // no tools at all, and no Folo MCP: it cannot do anything
+  assert.equal(b.starts().length, 1);
+  assert.match(fs.readFileSync(path.join(b.ws, '.folo', 'background.log'), 'utf8'), /claude: the default model is claude-sonnet-9-1/);
 
   // Codex：模型列表来自它自己的目录，藏起来的和名字不对的不要，按 priority 排
   st = (await b.act('setBackground', { agent: 'codex' })).state;

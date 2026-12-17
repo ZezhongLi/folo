@@ -59,6 +59,8 @@ export class Background {
     this.plain = new Set();   // 学习者自己设的默认模型用不了的 AI 工具：改用它自带的默认模型
     this.used = new Map();    // 「AI 工具 + 选单上选的」→ 上次实际用的模型 id
     this.catalogs = {};       // AI 工具 → { list, at, loading }：后台取到的模型列表
+    this.probing = false;     // 正在问 AI 工具它的「默认」是哪个模型
+    this.probeAfter = 0;
     this.seq = 0;
     this.timer = setInterval(() => { try { this.tick(); } catch (e) { this.log(`tick error: ${e.message}`); } }, Math.max(50, Math.min(1000, this.graceMs / 2)));
     this.timer.unref?.();
@@ -117,6 +119,34 @@ export class Background {
       if (JSON.stringify(list) !== JSON.stringify(c.list)) { c.list = list; this.app.changed(); }
     });
   }
+  /** 「默认」是哪个模型还不知道、而这个 AI 工具能问（probe）：启动它一下，读到模型就停。没问到的话半小时内不再问。 */
+  probeDefault(agent) {
+    const key = `${agent.id}\n`;
+    if (!agent.probe || this.used.has(key) || this.probing || this.run || !this.enabled || Date.now() < this.probeAfter || !this.installed(agent)) return;
+    const cmd = this.command(agent), env = childEnv(), root = this.app.store.root;
+    if (agent.precheck({ root, cmd, env, model: '' })) return;   // 会按 API 计费、没登录等：真启动时再报
+    this.probing = true;
+    this.probeAfter = Date.now() + 30 * 60_000;
+    let child = null, timer = null;
+    const done = () => {
+      if (!this.probing) return;
+      this.probing = false;
+      clearTimeout(timer);
+      try { child?.kill('SIGKILL'); } catch { /* 已经退出 */ }
+    };
+    const read = lineReader(line => {
+      const m = agent.reported?.(line);
+      if (!m || !cleanModel(m)) return;
+      if (!this.used.has(key)) { this.used.set(key, m); this.log(`${agent.id}: the default model is ${m}`); this.app.changed(); }
+      done();
+    });
+    try { child = spawn(cmd, agent.probe().args, { cwd: root, env, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { this.probing = false; return; }
+    child.stdout.on('data', read);
+    child.on('error', done);
+    child.on('exit', done);
+    timer = setTimeout(done, 20_000);
+    timer.unref?.();
+  }
   /** 模型 id 在页面上叫什么：列表里有就用列表的名字，没有就让 AI 工具起一个好读的。 */
   label(agent, id) {
     const hit = this.models(agent).find(m => m.id.toLowerCase() === id.toLowerCase());
@@ -130,6 +160,7 @@ export class Background {
   info() {
     const agent = this.agent(), model = this.model(agent), actualId = this.usedModel(agent, model);
     const label = id => (id ? this.label(agent, id) : '');
+    this.probeDefault(agent);
     return {
       agent: agent.id, model,
       models: this.models(agent),

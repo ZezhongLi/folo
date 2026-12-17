@@ -19,6 +19,8 @@
 //   catalog             可选：{ args, parse(stdout) }，用这个命令在后台取最新的列表，取到了就代替 models(ctx)
 //   defaultModel(ctx)   可选：不选模型时它会用哪个（能从设置里看出来的话）
 //   reported(line)      可选：从它输出的一行里认出这次实际用的模型 id，认不出返回 null
+//   probe()             可选：「默认」是哪个模型只有它自己知道时，返回 { args }：用这些参数启动它，
+//                       reported 认出模型就立刻结束进程（那时还没有调用模型，不花额度）
 //   pretty(id)          可选：模型 id 的好读名字，例如 claude-opus-5-5 → Opus 5.5
 import fs from 'node:fs';
 import os from 'node:os';
@@ -84,6 +86,8 @@ const claude = {
     const j = json(line);
     return j?.type === 'system' && j.subtype === 'init' && typeof j.model === 'string' ? j.model : null;
   },
+  /** 设置里没写模型时，「默认」由账号的套餐决定。init 事件在调用模型之前就出来了，读到就停。 */
+  probe: () => ({ args: ['-p', 'Reply with the single word ok.', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--strict-mcp-config', '--tools', ''] }),
   pretty(id) {
     const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i.exec(id);
     return m ? `${cap(m[1].toLowerCase())} ${m[2]}${m[3] ? `.${m[3]}` : ''}${m[4] ? ' (1M)' : ''}` : id;

@@ -204,6 +204,9 @@ function installGlobal() {
   const app = TRANSIENT || WANT_INSTALL || SRC !== APP_DIR && !fs.existsSync(path.join(SRC, '.git')) ? installApp() : SRC;
   const dests = GLOBAL_SKILLS.map(d => path.join(d, 'learn', 'SKILL.md'));
   for (const f of dests) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, skillText()); }
+  // 学习文件夹里也有一份技能（init 时复制的）：升级时一起换成新的，不然在那个文件夹里打开的 AI 工具还照着旧的做
+  const ws = resolveWorkspace();
+  if (ws) for (const d of SKILL_DIRS) { const f = path.join(ws, d, 'skills', 'learn', 'SKILL.md'); if (fs.existsSync(f)) { writeIfChanged(f, skillText()); dests.push(f); } }
   console.log(`Folo is installed.\n  Program: ${app}\n  Skill: ${dests.join('\n         ')}\n\nTo start:\n  Claude Code          Type /learn (the command line or the Code tab of the desktop app)\n  Codex                Type $learn\n  Other AI tools       Say "start studying" (any tool that reads ~/.agents/skills and can run commands)\nThe first time, it asks where to keep your study data, and whether you want video explainers and voice input (it shows the install steps and installs them once you agree).\n\nTo upgrade: run the same install command again.`);
 }
 

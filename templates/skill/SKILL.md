@@ -225,55 +225,84 @@ Blocks allowed in `blocks`: `{type:"widget", html, caption, fallback}` (an inter
 The learner pressed "Make the video" on a lesson. You write **one Python script** for Manim (Community edition, the open-source engine behind 3Blue1Brown's videos); the service renders it on the learner's computer and the video appears on the lesson page. Nothing is uploaded.
 
 1. Read the lesson: `get_detail({ref:"lesson:<kpId>"})`. The video shows the lesson's **one core model** in motion (usually its `concept` diagram or its `walkthrough`). It does not repeat everything in the lesson.
-2. **Write the narration first**: what a good teacher would say aloud, 10–18 short lines, **60–120 seconds in total**, in 4–6 chapters: the question or surprise → the model, built up step by step → one worked example → the takeaway. One idea per chapter. Then decide what moves on the screen while each line is spoken.
-3. Write the script and call `save_video({kpId, title, code})`. The call blocks while it renders (usually under a minute, at most 4).
+2. **Write the storyboard first**, as comments at the top of the script (`save_video` refuses a script without one). Start with the narration: what a good teacher would say aloud, 10–18 short lines, **60–120 seconds in total**, in 4–6 chapters: the question or surprise → the model, built up step by step → one worked example → the takeaway. One idea per chapter, a concrete example before the general rule. Then give each line one beat: `# <narration line> -> <what appears or changes> -> <animation> -> <grid cells>`. Planning every beat before writing code matters more than anything else for how the video looks.
+3. Write the script from the storyboard and call `save_video({kpId, title, code})`. The call blocks while it renders (usually under a minute, at most 4).
 4. If it returns `errors`, fix exactly those and call it again with the whole script. `final: true` means stop. If rendering keeps failing, call `complete_event({eventId, ok:false, error})` with one sentence for the learner.
 5. If it returns `frames` (image files: the screen at the end of each part) and you can read image files, look at them. Fix overlapping text, text that runs off the screen, or content in the bottom strip, and call `save_video` once more. Otherwise you are done. Do not send a chat message about the video.
 
-**The script** always has this shape:
+**The script** always has this shape. It is also the house style: copy how it plans, places, colours and moves things.
 
 ```python
 from manim import *
 from folo_scene import *
 
+# Storyboard
+# Look at these three lines. -> three lines of code -> Write -> B2:E3
+# We only changed b, yet a has a four too. Why? -> line 3 glows, then what print(a) shows -> Indicate, FadeIn -> B4:E4
+# A variable is a name tied to an object. -> name a, the list, an arrow between them -> FadeIn, GrowArrow -> B2, D3:E3
+# b = a copies nothing: a second name, same list. -> name b, a second arrow to the same list -> FadeIn, GrowArrow -> B4
+# Append through b, and the one list grows. -> the list becomes [1, 2, 3, 4] -> Transform -> D3:E3
+# So both names see the four. -> a and b pulse -> Indicate -> B2, B4
+# = never copies; a.copy() does. -> two takeaway lines -> FadeIn -> B2:E4
+
 class Lesson(LessonScene):
     def construct(self):
-        self.chapter("The surprise")                      # starts a chapter (the page shows chapter buttons)
-        self.say("Look at these three lines.")            # one line of narration: starts now, is also the subtitle
-        code = mono("a = [1, 2, 3]\nb = a\nb.append(4)", size=32)
-        self.play(Write(code))                            # plays while the line is spoken
+        self.chapter("The surprise")
+        self.say("Look at these three lines.")
+        code = VGroup(mono("a = [1, 2, 3]"), mono("b = a"), mono("b.append(4)")).arrange(DOWN, aligned_edge=LEFT, buff=0.25)
+        fit(code, "B2", "E3")
+        self.play(Write(code), run_time=1.5)
         self.say("We only changed b. But print a, and it has a four as well. Why?",
-                 show="We only changed b. But a is [1, 2, 3, 4] too. Why?")   # subtitle differs from the spoken words
-        self.play(Indicate(code))
-        self.hold()                                       # wait until the line has been said
-        self.clear_all()                                  # fade everything out before the next chapter
+                 show="We only changed b. But a is [1, 2, 3, 4] too. Why?")
+        self.play(Indicate(code[2], color=WARM))
+        out = fit(mono("print(a)  →  [1, 2, 3, 4]", color=WARM), "B4", "E4")
+        self.play(FadeIn(out, shift=UP * 0.2))
+        self.hold()
+        self.clear_all()
 
         self.chapter("One list, two names")
-        self.say("In Python a variable is not a box. It is a name attached to an object.")
-        a = boxed("a").move_to(LEFT * 3 + UP)
-        lst = boxed("[1, 2, 3]", color=WARM).move_to(RIGHT * 2)
+        self.say("In Python a variable is not a box. It is a name tied to an object.")
+        a = place(boxed("a"), "B2")
+        lst = fit(boxed("[1, 2, 3]", color=WARM), "D3", "E3")
         self.play(FadeIn(a), FadeIn(lst))
         self.play(GrowArrow(Arrow(a.get_right(), lst.get_left(), buff=0.15, color=INK)))
-        self.say("b equals a copies nothing. It attaches a second name to the same list.", show="b = a copies nothing. It attaches a second name to the same list.")
-        b = boxed("b").move_to(LEFT * 3 + DOWN)
+        self.say("b equals a copies nothing. It ties a second name to the same list.",
+                 show="b = a copies nothing. It ties a second name to the same list.")
+        b = place(boxed("b"), "B4")
         self.play(FadeIn(b))
         self.play(GrowArrow(Arrow(b.get_right(), lst.get_left(), buff=0.15, color=INK)))
         self.hold()
-        # ... more chapters
+
+        self.chapter("Change it once, see it twice")
+        self.say("Now append four through b.")
+        self.play(Transform(lst, boxed("[1, 2, 3, 4]", color=WARM).move_to(lst)))
+        self.say("There is only one list, so a sees the four as well.")
+        self.play(Indicate(a), Indicate(b))
+        self.hold()
+        self.clear_all()
+
+        self.chapter("Remember")
+        self.say("So remember: equals never copies. When you want a copy, ask for one.")
+        take = VGroup(text("b = a  never copies", size=36), mono("b = a.copy()", size=34, color=GOOD)).arrange(DOWN, buff=0.5)
+        fit(take, "B2", "E4")
+        self.play(FadeIn(take, lag_ratio=0.3), run_time=1.2)
+        self.hold()
 ```
 
 `folo_scene` gives you:
 
 - `LessonScene` with `self.chapter(title)`, `self.say(spoken, show=None)`, `self.hold(extra=0.3)` and `self.clear_all()`. `say` starts a line of narration and returns its length in seconds; the animations after it play while it is spoken; `hold()` waits for it to end. The next `say()` or `chapter()` waits for the previous line by itself, so lines never overlap. (`self.caption(text)` sets a subtitle with no speech; you rarely need it.)
 - `text(s, size=30, color=INK)` for ordinary words in any language, `mono(s, size=30, color=INK)` for code, names and values, and `boxed(label, color=ACCENT, size=30, code=True)`, which returns `VGroup(box, label)` with a box that always fits its label. **Always use these three instead of `Text(...)`**: they pick fonts that have Chinese, Japanese and Korean glyphs.
-- Colours: `INK` (text), `DIM` (secondary), `ACCENT` (blue), `WARM` (yellow), `GOOD` (green), `BAD` (red). The background is already dark.
+- Colours: `INK` (text), `DIM` (secondary), `ACCENT` (blue), `WARM` (yellow), `GOOD` (green), `BAD` (red). The background is already dark. `save_video` refuses `Text(...)` and Manim's own colour names (`BLUE`, `YELLOW_C` …).
+- The layout grid: the safe area is cut into 6 columns `A`–`F` (left to right) and 6 rows `1`–`6` (top to bottom); each cell is 2.1 × about 1 unit. `place(obj, "B2")` centres a small thing (a label, a node, a short line) in one cell; `fit(obj, "A1", "C3")` centres a group, a code block or a diagram in a block of cells and shrinks it to fit (it never enlarges). `cell("C4")` is the centre point of a cell, for arrow ends or `move_to`. All three return the object, so `x = place(boxed("a"), "B2")` works.
 
 **Rules**
 
 - **Narration drives the video.** Every line goes through `self.say()`; it is read aloud when the learner has set up a voice (`payload.video.narration`), and is always the subtitle. Write for the ear, in the `explanations` language: short spoken sentences (at most about 35 Chinese characters or 20 English words per line), one idea per line, the way a teacher talks at a whiteboard ("Look at…", "Now watch what happens when…", "So…"). Ask the question before you answer it. Do not read code or symbols aloud as they are written: speak them (`"b 等于 a"`, "a of minus one") and pass the written form as `show=` so the subtitle shows `b = a`. Do not narrate what is obvious on screen ("here is a box"); say what it means.
 - **Sync**: call `say()` first, then play the animation that shows what the line is about, then `hold()` when nothing else should start before the line ends. Do not time narration with `self.wait(...)`: you do not know how long a line takes (it depends on the voice). Aim for something moving or appearing during most lines; a still screen for more than about 6 seconds feels dead. Do not draw the narration text on the screen yourself.
-- **Layout**: the screen is 14.2 units wide and 8 high, centred on the origin. Keep everything within x from −6.3 to 6.3 and y from −2.7 to 3.5; **the bottom strip (y below −2.7) stays empty**, subtitles are shown there. At most about 6 things on screen at a time. Sizes: 30–40 for the main content, never below 24. Place things relative to each other (`next_to`, `arrange`, `align_to`, `VGroup(...).arrange(DOWN, buff=0.4)`) instead of guessing coordinates; that is what prevents overlaps. Scale a group down with `.scale_to_fit_width(12)` when it could be too wide.
-- **Motion explains**: build diagrams piece by piece in the order you would draw them on a whiteboard; move or transform an object to show a change (`obj.animate.shift(...)`, `Transform`, `ReplacementTransform`) instead of deleting it and drawing a new one; point with `Indicate`, `Circumscribe` or a `SurroundingRectangle`. Typical `run_time` is 0.6–1.5 seconds. Do not animate for decoration.
+- **Layout**: the screen is 14.2 units wide and 8 high, centred on the origin. Keep everything within x from −6.3 to 6.3 and y from −2.7 to 3.5; **the bottom strip (y below −2.7) stays empty**, subtitles are shown there. At most about 6 things on screen at a time. Sizes: 30–40 for the main content, never below 24. **Place every top-level thing on the grid** with `place` / `fit`, and the parts of one thing relative to each other (`next_to`, `arrange`, `VGroup(...).arrange(DOWN, buff=0.4)`). Do not place things at guessed coordinates (`move_to(LEFT * 3 + UP)`, `to_edge`, `shift` for placement): that is what makes texts collide. Give each region one job (the code on top, the result under it); before you put something new into a region, fade out what was there. `save_video` measures the texts after every animation and refuses a video in which two texts overlap, a text runs off the screen or reaches into the bottom strip; its error names the chapter and the texts. A note under one of several side-by-side boxes must fit that box's column: split it into short lines (`VGroup(...).arrange(DOWN, buff=0.15)`) instead of one long line.
+- **Motion explains**: build diagrams piece by piece in the order you would draw them on a whiteboard; move or transform an object to show a change (`obj.animate.shift(...)`, `Transform`, `ReplacementTransform`) instead of deleting it and drawing a new one; point with `Indicate`, `Circumscribe` or a `SurroundingRectangle`. Typical `run_time` is 0.6–1.5 seconds. Every motion has a purpose; do not animate for decoration.
+- **Colour has a meaning**: give each idea one colour and keep it for the whole video (in the example the list is always `WARM`, names are always `ACCENT`); a label or a highlight takes the colour of the thing it is about. Everything else is `INK` or `DIM`.
 - **Code on screen**: use `mono()`, one `mono()` per line when you want to highlight lines separately (`VGroup(*lines).arrange(DOWN, aligned_edge=LEFT, buff=0.25)`). At most 6 lines at a time.
 - **Stay within what works here**: `Text`-based objects, shapes (`Rectangle`, `RoundedRectangle`, `Circle`, `Dot`, `Line`, `Arrow`, `DashedLine`, `Brace`), `VGroup`, and the animations `Write`, `Create`, `FadeIn`, `FadeOut`, `GrowArrow`, `Transform`, `ReplacementTransform`, `Indicate`, `Circumscribe`, `Flash`, `.animate`. No images, SVG files, sound files, 3D or camera moves; no file or network access; no imports besides `manim`, `folo_scene`, `math` and `random` (seed it).
 - **LaTeX**: when `payload.video.latex` is false, LaTeX is not installed. Do not use `MathTex`, `Tex`, `Title`, `BulletedList`, `DecimalNumber`, `Integer`, `Matrix`, `Table`, axis numbers (`include_numbers=True`) or axis labels. Write formulas with `text()` / `mono()` and Unicode (×, ÷, ², √, ≤, →, π). When it is true you may use `MathTex` for formulas.

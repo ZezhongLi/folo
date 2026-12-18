@@ -18,6 +18,16 @@ const NONE = path.join(os.tmpdir(), 'no-such-agent-binary');
 const PORT = 48000 + Math.floor(Math.random() * 500);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+/** 先等服务真的退出再删文件夹：直接删时服务可能还在写 .folo，偶尔报 ENOTEMPTY。 */
+async function stopAndRemove(child, ws) {
+  if (child.exitCode === null && child.signalCode === null) {
+    const gone = new Promise(r => child.once('exit', r));
+    child.kill();
+    await Promise.race([gone, sleep(3000)]);
+  }
+  fs.rmSync(ws, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
+
 /** 起一个只有 HTTP 的服务（没有终端会话），返回扮演浏览器、终端 Agent 的小工具。 */
 async function boot(t, n, env = {}) {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'folo-bg-'));
@@ -29,7 +39,7 @@ async function boot(t, n, env = {}) {
     env: { ...process.env, HOME: ws, FOLO_VIDEO: 'off', FOLO_CLAUDE_CMD: STUB, FOLO_CODEX_CMD: NONE, CODEX_HOME: path.join(ws, 'codex-home'), FOLO_STUB_LOGIN_FILE: path.join(ws, 'stub.login'), FOLO_STUB_LOG: logFile, FOLO_STUB_MODE_FILE: modeFile, FOLO_BG_GRACE_MS: '100', FOLO_BG_IDLE_SEC: '1', FOLO_BG_BACKOFF_MS: '700', FOLO_BG_KILL_AFTER_MS: '500',
       ANTHROPIC_API_KEY: 'sk-should-never-reach-the-child', ANTHROPIC_BASE_URL: 'http://127.0.0.1:9', CLAUDE_CODE_USE_BEDROCK: '1', CLAUDECODE: '1', OPENAI_API_KEY: 'sk-nor-this-one', CODEX_API_KEY: 'sk-nor-this', CODEX_THREAD_ID: 't', CLAUDE_CODE_OAUTH_TOKEN: 'subscription-token', ...env },
   });
-  t.after(() => { child.kill(); fs.rmSync(ws, { recursive: true, force: true }); });
+  t.after(() => stopAndRemove(child, ws));
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; ; i++) { try { if ((await fetch(`${base}/api/ping`)).ok) break; } catch { /* retry */ } if (i > 50) throw new Error('server did not start'); await sleep(100); }
   const post = async (p, body) => (await fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
@@ -360,7 +370,7 @@ test('a service started over MCP knows the tool from its clientInfo', async t =>
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'folo-bg-'));
   const port = PORT + 9 * 30;
   const child = spawn(process.execPath, [SERVER, '--workspace', ws, '--port', String(port)], { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, HOME: ws, FOLO_VIDEO: 'off' } });
-  t.after(() => { child.kill(); fs.rmSync(ws, { recursive: true, force: true }); });
+  t.after(() => stopAndRemove(child, ws));
   let out = ''; child.stdout.on('data', d => { out += d; });
   const send = m => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
   send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex-mcp-client', version: '1' } } });

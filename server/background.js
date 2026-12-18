@@ -239,9 +239,11 @@ export class Background {
   }
 
   // ----- 启动 -----
+  // 先用这份程序自带的技能：学习文件夹和主目录里的副本是 init / install 时复制的，程序升级后可能还是旧的
+  // （旧副本里可能根本没有做视频那一节，后台进程就会照着空白去写）。自带的那份读不到时才用副本。
   skillText() {
     const dirs = [this.app.store.root, os.homedir()].flatMap(d => [path.join(d, '.claude'), path.join(d, '.agents')]);
-    const candidates = [...dirs.map(d => path.join(d, 'skills', 'learn', 'SKILL.md')), path.join(HERE, '..', 'templates', 'skill', 'SKILL.md')];
+    const candidates = [path.join(HERE, '..', 'templates', 'skill', 'SKILL.md'), ...dirs.map(d => path.join(d, 'skills', 'learn', 'SKILL.md'))];
     for (const f of candidates) {
       try { return fs.readFileSync(f, 'utf8').replace(/^---\n[\s\S]*?\n---\n/, '').replaceAll('{{FOLO}}', 'folo'); } catch { /* 试下一个 */ }
     }

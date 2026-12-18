@@ -135,6 +135,18 @@ const BANNED = [
 ];
 const TEX_USE = /\b(MathTex|Tex|SingleStringMathTex|Title|BulletedList|DecimalNumber|Integer|Variable|Matrix|DecimalMatrix|IntegerMatrix|MobjectMatrix|Table|MathTable|DecimalTable|IntegerTable)\s*\(|include_numbers\s*=\s*True|add_coordinates\s*\(|get_axis_labels\s*\(/;
 
+// 统一的样子：文字只用 text() / mono() / boxed()（字体带中日韩字形），颜色只用 folo_scene 的六种。
+// 不这样写的脚本出来的是 Manim 默认的衬线字和彩虹色，和其他视频不像一套。只看作为值用的颜色名（= ( , [ 后面），旁白里的词不算。
+const STYLE = [
+  [/(?:^|[^\w.])(Text|MarkupText|Paragraph)\s*\(/m, m => `use text() for words and mono() for code instead of ${m[1]}(...): they choose fonts with Chinese, Japanese and Korean glyphs and give every video the same look`],
+  [/[=(,[]\s*((?:LIGHT_|DARK_)?(?:BLUE|TEAL|GREEN|YELLOW|GOLD|RED|MAROON|PURPLE|PINK|ORANGE|GRAY|GREY|BROWN|WHITE|BLACK)(?:_[A-E])?|PURE_(?:RED|GREEN|BLUE))\b/, m => `${m[1]} is not one of the video colours: use INK (text), DIM (secondary), ACCENT (blue), WARM (yellow), GOOD (green) or BAD (red), one colour per idea`],
+];
+// 先写分镜：每一拍「这句旁白 -> 出现或变化的东西 -> 动画 -> 格子」，写在脚本开头的注释里（Code2Video 里去掉规划这一步，画面分数掉了一半）
+const STORYBOARD = /^\s*#\s*storyboard\b/im;
+/** 去掉字符串和注释，只留代码本身：旁白和分镜里出现 "Text(" 或 "RED" 这样的字不算。 */
+const codeOnly = code => code.replace(/("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#[^\n]*)/g, m => (m[0] === '#' ? '' : '""'));
+const BEAT = /^\s*#.*(?:->|→).*(?:->|→)/gm;
+
 /** 渲染之前先看一遍场景代码。返回要 Claude 改的地方（英文，给 Claude 看）。 */
 export function checkScript(code, { tex = false } = {}) {
   const errors = [];
@@ -148,6 +160,10 @@ export function checkScript(code, { tex = false } = {}) {
   const says = (code.match(/\bself\s*\.\s*say\s*\(/g) || []).length;
   if (says < chapters || says < 3) errors.push(`code: narrate the video with self.say("...") — at least one line per chapter, usually 2-4 (found ${says})`);
   for (const [re, msg] of BANNED) { const m = re.exec(code); if (m) errors.push(`code: ${msg(m)}`); }
+  const bare = codeOnly(code);
+  for (const [re, msg] of STYLE) { const m = re.exec(bare); if (m) errors.push(`code: ${msg(m)}`); }
+  const beats = (code.match(BEAT) || []).length;
+  if (!STORYBOARD.test(code) || beats < Math.max(3, chapters)) errors.push(`code: start the script with the storyboard as comments: a line \`# Storyboard\`, then one line per beat, \`# <narration line> -> <what appears or changes> -> <animation> -> <grid cells>\`, 2-5 beats per chapter (found ${beats} beat lines)`);
   if (!tex) { const m = TEX_USE.exec(code); if (m) errors.push(`code: LaTeX is not installed on this computer, so ${m[0].replace(/\s*\($/, '')} cannot be used. Write formulas with text() / mono() and Unicode symbols (×, ², √, →) instead`); }
   return errors;
 }

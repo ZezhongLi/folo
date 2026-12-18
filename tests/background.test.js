@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGENTS, childEnv, cleanModel, codexCatalog } from '../server/agents.js';
 import { agentName } from '../server/util.js';
+import { Background } from '../server/background.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, '..', 'server', 'index.js');
@@ -454,4 +455,16 @@ test('model names: Claude ids read nicely, Codex catalog is filtered, and only r
   for (const bad of [null, {}, { models: 'x' }, { models: [] }]) assert.equal(codexCatalog(bad), null);
   assert.equal(AGENTS.claude.launch({ prompt: 'p', mcp: {}, tools: [], model: 'opus', runtimeDir: fs.mkdtempSync(path.join(os.tmpdir(), 'folo-l-')) }).model, 'opus');
   assert.equal(AGENTS.codex.launch({ prompt: 'p', mcp: { command: 'n', args: [], env: {} }, tools: [], model: '', env: { CODEX_HOME: '/nonexistent' }, root: '/w' }).model, '');
+});
+
+test('the background prompt uses the skill that came with this program, not an old copy in the study folder', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'folo-bg-skill-'));
+  try {
+    fs.mkdirSync(path.join(root, '.claude', 'skills', 'learn'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.claude', 'skills', 'learn', 'SKILL.md'), '---\nname: learn\n---\nOLD COPY without the video section\n');
+    const text = Object.create(Background.prototype, { app: { value: { store: { root } } } }).skillText();
+    assert.ok(!text.includes('OLD COPY'));
+    assert.match(text, /## Making a lesson video/);
+    assert.ok(!text.includes('{{FOLO}}'));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

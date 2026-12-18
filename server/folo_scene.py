@@ -155,6 +155,49 @@ def boxed(label, color=ACCENT, size=30, pad=0.25, code=True):
     return VGroup(r, t)
 
 
+# Layout grid: the safe area (x from -6.3 to 6.3, y from -2.7 to 3.5) is cut into 6 columns A-F (left to right)
+# and 6 rows 1-6 (top to bottom). Placing things in named cells instead of at guessed coordinates keeps a
+# layout even and clear of the subtitle strip (Code2Video, 2025: a 6x6 grid gave the best-looking videos).
+GRID_LEFT, GRID_RIGHT, GRID_TOP, GRID_BOTTOM = -6.3, 6.3, 3.5, -2.7
+_COLS, _ROWS = "ABCDEF", 6
+
+
+def _cell(name):
+    """(left, right, top, bottom) of a cell such as "B2"."""
+    s = str(name).strip().upper()
+    if len(s) != 2 or s[0] not in _COLS or not s[1].isdigit() or not 1 <= int(s[1]) <= _ROWS:
+        raise ValueError(f'grid cell {name!r}: use a column A-F and a row 1-6, like "B2"')
+    w, h = (GRID_RIGHT - GRID_LEFT) / len(_COLS), (GRID_TOP - GRID_BOTTOM) / _ROWS
+    c, r = _COLS.index(s[0]), int(s[1]) - 1
+    return GRID_LEFT + c * w, GRID_LEFT + (c + 1) * w, GRID_TOP - r * h, GRID_TOP - (r + 1) * h
+
+
+def _area(a, b):
+    (l1, r1, t1, b1), (l2, r2, t2, b2) = _cell(a), _cell(b)
+    return min(l1, l2), max(r1, r2), max(t1, t2), min(b1, b2)
+
+
+def cell(name):
+    """The centre point of a cell, e.g. arrow end points or obj.move_to(cell("C4"))."""
+    l, r, t, b = _cell(name)
+    return np.array([(l + r) / 2, (t + b) / 2, 0.0])
+
+
+def place(obj, name):
+    """Centre obj in one cell ("B2"). Returns obj. For a single small thing: a label, a node, a short line."""
+    return obj.move_to(cell(name))
+
+
+def fit(obj, a, b=None, buff=0.1):
+    """Centre obj in the block of cells from a to b ("A1", "C3"), shrinking it (never growing it) so it fits
+    inside with buff to spare. Returns obj. For groups, code blocks and diagrams."""
+    l, r, t, bt = _area(a, b or a)
+    w, h = r - l - 2 * buff, t - bt - 2 * buff
+    if obj.width > w or obj.height > h:
+        obj.scale(min(w / max(obj.width, 1e-6), h / max(obj.height, 1e-6)))
+    return obj.move_to([(l + r) / 2, (t + bt) / 2, 0])
+
+
 # Layout check: after every animation, the texts on screen must not touch each other, leave the frame or sit in
 # the bottom strip where the player shows subtitles. The author only sees a few frames (and a background run sees
 # none), so the geometry is checked here and every problem is reported with the texts it involves.

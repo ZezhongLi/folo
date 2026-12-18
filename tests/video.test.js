@@ -18,6 +18,11 @@ const KP = 'lists.copy';
 const GOOD = `from manim import *
 from folo_scene import *
 
+# Storyboard
+# Change b, and a changes too? -> the line b = a -> Write -> B2:E2
+# Assignment attaches a second name. -> the line stays -> hold -> B2:E2
+# b equals a copies nothing. -> the line stays -> hold -> B2:E2
+
 class Lesson(LessonScene):
     def construct(self):
         self.chapter("Surprise")
@@ -75,6 +80,27 @@ test('script check: the shape, the banned calls and LaTeX when it is not install
   assert.match(checkScript(GOOD + 'class Other(Scene):\n    pass\n').join('\n'), /only one scene class/);
   assert.match(checkScript(GOOD + '#'.repeat(VIDEO_LIMITS.code)).join('\n'), /too long/);
   assert.match(checkScript(GOOD.replace('self.wait(2)', 'os.system("ls")')).join('\n'), /os\.system/);
+});
+
+test('script check: the house style (text() / mono(), the six colours) and a storyboard come first', () => {
+  const errs = code => checkScript(code).join('\n');
+  assert.match(errs(GOOD.replace('mono("b = a")', 'Text("b = a")')), /use text\(\) for words and mono\(\) for code instead of Text/);
+  assert.match(errs(GOOD.replace('mono("b = a")', 'MarkupText("b = a")')), /instead of MarkupText/);
+  assert.match(errs(GOOD.replace('mono("b = a")', 'mono("b = a", color=BLUE)')), /BLUE is not one of the video colours/);
+  assert.match(errs(GOOD.replace('mono("b = a")', 'mono("b = a").set_color(YELLOW_C)')), /YELLOW_C is not one/);
+  // 旁白、字符串和注释里的字不算：只看代码本身
+  assert.deepEqual(checkScript(GOOD.replace('"Change b, and a changes too?"', '"Is the RED branch, BLUE branch or Text( still there?"').replace('# Storyboard', '# Storyboard (GREEN = done)')), []);
+  assert.deepEqual(checkScript(GOOD.replace('mono("b = a")', 'mono("b = a", color=ACCENT)')), []);
+  assert.match(errs(GOOD.replace('# Storyboard\n', '')), /start the script with the storyboard/);
+  assert.match(errs(GOOD.replace(/^# Assignment.*\n/m, '').replace(/^# b equals.*\n/m, '')), /found 1 beat lines/);
+});
+
+test('the example script in the skill passes the script check (it is the house style Claude copies)', () => {
+  const skill = fs.readFileSync(new URL('../templates/skill/SKILL.md', import.meta.url), 'utf8');
+  const code = /always has this shape[\s\S]*?```python\n([\s\S]*?)```/.exec(skill)[1];
+  assert.deepEqual(checkScript(code), []);
+  assert.match(code, /place\(/);
+  assert.match(code, /fit\(/);
 });
 
 test('captions become WebVTT without markup; errors are trimmed to the part about the script', () => {
@@ -282,6 +308,16 @@ test('a real render refuses a film whose texts overlap or sit in the subtitle st
   assert.match(r.error, /text collides on screen: chapter 1 "Surprise": text "b = a # one list" overlaps text "two names for it"/);
   assert.match(r.error, /text "down here" reaches into the bottom strip/);
   assert.equal(fs.existsSync(path.join(dir, 'kp.mp4')), false);
+});
+
+test('a real render of the skill\'s example: the grid helpers work and the layout check passes', { skip: !detectVideo(process.env, { fresh: true }).available && 'Manim is not installed' }, async t => {
+  const skill = fs.readFileSync(new URL('../templates/skill/SKILL.md', import.meta.url), 'utf8');
+  const code = /always has this shape[\s\S]*?```python\n([\s\S]*?)```/.exec(skill)[1];
+  const r = await renderVideo({ code, dir: tmp(t), name: 'kp', env: { ...process.env, FOLO_VIDEO_VOICE: 'off' } });
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.meta.chapters.length, 4);
+  const bad = await renderVideo({ code: code.replace('place(boxed("a"), "B2")', 'place(boxed("a"), "G9")'), dir: tmp(t), name: 'bad', env: { ...process.env, FOLO_VIDEO_VOICE: 'off' } });
+  assert.match(bad.error, /grid cell 'G9': use a column A-F and a row 1-6/);
 });
 
 test('narration: the voice setting is read strictly, and a spoken video is as long as its lines', { skip: (process.platform !== 'darwin' || !detectVideo(process.env, { fresh: true }).available) && 'needs macOS and Manim' }, async t => {

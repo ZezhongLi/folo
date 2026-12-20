@@ -1141,9 +1141,11 @@ export class App {
     this.store.writeVideoState(tid, st);
     this.changed();
     const run = this.videoRun = { tid, kpId, ac: new AbortController(), chapter: 0, total };
+    // 旁白没配上时：平时不渲染、退回去再交一次（已经合成好的句子有缓存）；只有最后一次、而且原来没有带声音的版本时才存一个只有字幕的
+    const prevVoiced = !!this.store.readVideo(tid, kpId)?.voice;
     let r;
     try {
-      r = await this.opts.video.render({ code: args.code, dir: this.store.videoDir(tid), name: path.basename(this.store.videoFile(tid, kpId, 'mp4'), '.mp4'), signal: run.ac.signal, onChapter: n => { run.chapter = n; this.changed(); }, onStage: g => { run.voice = g === 'voice'; this.changed(); } });
+      r = await this.opts.video.render({ code: args.code, dir: this.store.videoDir(tid), name: path.basename(this.store.videoFile(tid, kpId, 'mp4'), '.mp4'), signal: run.ac.signal, allowSilent: attempts >= L.attempts && !prevVoiced, onChapter: n => { run.chapter = n; this.changed(); }, onStage: g => { run.voice = g === 'voice'; this.changed(); } });
     } catch (e) { r = { ok: false, error: `Rendering failed: ${e.message}` }; }
     finally { this.videoRun = null; }
     this.touch(agentId);
@@ -1154,11 +1156,11 @@ export class App {
       this.store.writeVideoState(tid, st);
       this.changed();
       const left = L.attempts - attempts;
-      return { ok: false, saved: false, errors: [r.error], rendersLeft: left, hint: left > 0 ? 'Fix exactly this and call save_video again with the whole script.' : 'No renders left: call complete_event({eventId, ok:false, error}) with one sentence for the learner.' };
+      return { ok: false, saved: false, errors: [r.error], rendersLeft: left, hint: left > 0 ? (r.voiceError ? 'The script is fine: call save_video again with the same script.' : 'Fix exactly this and call save_video again with the whole script.') : 'No renders left: call complete_event({eventId, ok:false, error}) with one sentence for the learner.' };
     }
     const prev = this.store.readVideo(tid, kpId);
     const lesson = this.store.readLesson(tid, kpId);
-    const meta = { kpId, title, version: (prev?.version || 0) + 1, lessonVersion: lesson?.version || null, duration: r.meta.duration, chapters: r.meta.chapters, captions: r.meta.captions, voice: r.voice || null, ...(r.voiceFailed ? { voiceFailed: true } : {}), bytes: r.bytes, quality: '720p30', generatedAt: nowIso() };
+    const meta = { kpId, title, version: (prev?.version || 0) + 1, lessonVersion: lesson?.version || null, duration: r.meta.duration, chapters: r.meta.chapters, captions: r.meta.captions, voice: r.voice || null, ...(r.voiceFailed ? { voiceFailed: true, voiceError: clip(String(r.voiceError || ''), 300) } : {}), bytes: r.bytes, quality: '720p30', generatedAt: nowIso() };
     this.store.writeVideo(tid, kpId, meta);
     // 终端会话可以看画面截图，可能还要再改一次：先标成"检查画面"，它回到 wait_for_event 时才算完成。后台进程看不了图，直接完成。
     const canLook = !isBg(agentId) && r.frames.length > 0 && attempts < L.attempts;
@@ -1168,6 +1170,7 @@ export class App {
     this.changed();
     return {
       ok: true, saved: true, version: meta.version, seconds: Math.round(meta.duration), chapters: meta.chapters.map(c => `${c.title} @${Math.round(c.start)}s`),
+      narration: r.voice ? `spoken (${r.voice.name})` : r.voiceFailed ? `subtitles only: the voice could not be made (${clip(String(r.voiceError || ''), 200)})` : 'subtitles only',
       ...(canLook ? { frames: r.frames, hint: `Saved. If you can read image files, look at these frames (the screen at the end of each part): if text overlaps, runs off the screen or sits in the bottom strip where subtitles go, fix the script and call save_video once more (${L.attempts - attempts} render(s) left). Otherwise you are done: go back to wait_for_event.` } : { hint: 'Saved. Go back to wait_for_event.' }),
     };
   }

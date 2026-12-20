@@ -45,6 +45,15 @@ const ICONS = {
   archive:'<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/>',
   video:'<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m10 9.5 4.5 2.5-4.5 2.5z"/>',
   stop:'<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/>',
+  // 视频播放器
+  vplay:'<path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.6-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z" fill="currentColor" stroke="none"/>',
+  vpause:'<rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor" stroke="none"/>',
+  vback:'<path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5M4 4v4.5h4.5"/><text x="12.4" y="15.3" font-size="7.2" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">10</text>',
+  vfwd:'<path d="M20 12a8 8 0 1 1-2.4-5.7L20 8.5M20 4v4.5h-4.5"/><text x="11.6" y="15.3" font-size="7.2" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">10</text>',
+  vvol:'<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+  vmute:'<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="m16 9.5 5 5M21 9.5l-5 5"/>',
+  vfs:'<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/>',
+  vfsx:'<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/>',
 };
 const ic = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24">${ICONS[n] || ''}</svg>`;
 // 标志「你的路径」：淡色横线是默认路线，白线离开它、向上走到圆点（学的人）。源文件在 docs/logo/。
@@ -1166,7 +1175,7 @@ function videoCard(id, L) {
     const src = `/api/video?kp=${kp}&v=${num(v.version)}`;
     const stale = v.lessonVersion && L.version > v.lessonVersion;
     return `<section class="lvideo ready">${failed}
-      <video class="lvplayer" controls playsinline preload="metadata" src="${src}"><track kind="captions" default srclang="${esc(D.topic?.explainLanguage || D.topic?.language || 'zh')}" label="CC" src="${src}&f=vtt"></video>
+      ${vplayer(src, v)}
       <div class="lvchap">${(v.chapters || []).map((c, i) => `<button class="lvc" data-a="vseek" data-v="${num(c.start)}"><span class="n">${i + 1}</span><span data-raw>${esc(c.title)}</span></button>`).join('')}</div>
       <div class="row lvfoot"><span class="faint">根据讲义第 ${num(v.lessonVersion)} 版生成 · 本机渲染 · ${mm(num(v.duration))}</span><span class="faint">${v.voice ? `旁白：${esc(String(v.voice.name).replace(/^[a-z]{2}-[A-Z]{2}-|Neural$/g, ''))}${v.voice.online ? '（联网合成）' : ''}` : v.voiceFailed ? '旁白没有配上（语音服务没有响应）' : '只有字幕'}</span>${stale ? '<span class="chip warn">讲义已更新</span>' : ''}<span style="flex:1"></span>${failed ? '' : `<button class="btn sm ${stale ? '' : 'ghost'}" data-a="videogen" ${V.available ? '' : 'disabled'}>${ic('refresh')} 重新生成</button>`}<a class="btn sm ghost" href="${src}&f=py" target="_blank" rel="noopener">查看动画代码</a></div>
     </section>`;
@@ -1185,6 +1194,179 @@ document.addEventListener('timeupdate', e => {
   chips.forEach((c, i) => { if (v.currentTime + 0.05 >= +c.dataset.v) cur = i; });
   chips.forEach((c, i) => c.classList.toggle('on', i === cur));
 }, true);
+
+// ---------- 视频播放器 ----------
+// 自己画控制条（像 YouTube）：章节分段的进度条、倍速、全屏、快捷键。字幕默认关着，按 CC 或 c 打开，记住选择。
+// 字幕不用浏览器自带的显示（会盖在画面中间偏下、样式没法管），而是读字幕轨当前的句子，放在控制条上方。
+const VP_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
+const vclock = s => { s = Math.max(0, Math.floor(+s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+/** 一个视频播放器的 HTML。章节变成进度条上的分段；状态（播放、进度、字幕）由下面的事件直接改 DOM，不重绘。 */
+function vplayer(src, v) {
+  const dur = Math.max(1, num(v.duration)), chs = (v.chapters || []).filter(c => num(c.start) < dur).sort((a, b) => num(a.start) - num(b.start));
+  if (!chs.length || num(chs[0].start) > 0) chs.unshift({ title: '', start: 0 });
+  const segs = chs.map((c, i) => { const a = num(c.start), b = i + 1 < chs.length ? num(chs[i + 1].start) : dur; return `<div class="vpseg" data-from="${a}" data-to="${b}" data-title="${esc(c.title)}" style="flex:${Math.max(0.01, b - a).toFixed(2)} 1 0"></div>`; }).join('');
+  return `<div class="vp paused fresh" tabindex="0" data-dur="${dur}">
+    <video class="lvplayer" playsinline preload="metadata" src="${src}"><track kind="captions" srclang="${esc(D.topic?.explainLanguage || D.topic?.language || 'zh')}" label="CC" src="${src}&f=vtt"></video>
+    <div class="vpcap" data-raw hidden></div>
+    <button class="vpbig" data-vp="play" title="播放（k）">${ic('vplay')}</button>
+    <div class="vpctl">
+      <div class="vpbar">${segs}<i class="vpknob"></i><div class="vptip"><b data-raw></b><span></span></div></div>
+      <div class="vprow">
+        <button class="vpb vpplay" data-vp="play" title="播放 / 暂停（k）">${ic('vplay', 'ip-play')}${ic('vpause', 'ip-pause')}</button>
+        <button class="vpb" data-vp="back" title="后退 10 秒（j）">${ic('vback')}</button>
+        <button class="vpb" data-vp="fwd" title="前进 10 秒（l）">${ic('vfwd')}</button>
+        <span class="vpvolw"><button class="vpb" data-vp="mute" title="静音（m）">${ic('vvol', 'ip-vol')}${ic('vmute', 'ip-mute')}</button><input class="vpvol" type="range" min="0" max="1" step="0.05" value="1" title="音量"></span>
+        <span class="vptime"><span class="vpcur">0:00</span> / ${vclock(dur)}</span>
+        <span class="vpch" data-raw></span>
+        <span style="flex:1"></span>
+        <button class="vpb vpccb" data-vp="cc" aria-pressed="false" title="字幕（c）"><span class="vpcc">CC</span></button>
+        <button class="vpb vpspeed" data-vp="speed" title="播放速度"><b>1×</b></button>
+        <button class="vpb" data-vp="fs" title="全屏（f）">${ic('vfs', 'ip-fs')}${ic('vfsx', 'ip-fsx')}</button>
+      </div>
+      <div class="vpmenu" hidden><div class="vpmh">播放速度</div>${VP_RATES.map(r => `<button data-vp="rate" data-v="${r}">${r === 1 ? '正常' : `${r}×`}</button>`).join('')}</div>
+    </div>
+  </div>`;
+}
+const vpPrefs = () => { try { return JSON.parse(localStorage.getItem('folo-player') || '{}') || {}; } catch { return {}; } };
+const vpSave = p => { try { localStorage.setItem('folo-player', JSON.stringify({ ...vpPrefs(), ...p })); } catch { /* 隐私模式 */ } };
+const vpOf = el => (el && el.closest ? el.closest('.vp') : null);
+const vpVid = vp => vp.querySelector('video');
+/** 第一次碰到这个播放器时套上记住的设置（字幕、倍速、音量）。 */
+function vpSetup(vp) {
+  if (vp.__ready) return;
+  vp.__ready = true;
+  const v = vpVid(vp), p = vpPrefs();
+  v.playbackRate = VP_RATES.includes(p.rate) ? p.rate : 1;
+  if (typeof p.vol === 'number' && p.vol >= 0 && p.vol <= 1) v.volume = p.vol;
+  v.muted = !!p.muted;
+  vpCC(vp, !!p.cc);
+  vpSync(vp);
+}
+function vpCC(vp, on) {
+  const tr = vpVid(vp).textTracks?.[0];
+  vp.classList.toggle('cc', on);
+  vp.querySelector('[data-vp=cc]')?.setAttribute('aria-pressed', String(on));
+  if (tr) { tr.mode = on ? 'hidden' : 'disabled'; tr.oncuechange = () => vpCue(vp); }
+  vpCue(vp);
+}
+function vpCue(vp) {
+  const tr = vpVid(vp).textTracks?.[0], box = vp.querySelector('.vpcap');
+  const cues = vp.classList.contains('cc') && tr?.activeCues ? [...tr.activeCues] : [];
+  const t = cues.map(c => (c.getCueAsHTML ? c.getCueAsHTML().textContent : c.text)).join('\n').replace(/`([^`\n]+)`/g, '$1').trim();   // 讲稿里标代码的反引号不显示
+  if (box.textContent !== t) box.textContent = t;
+  box.hidden = !t;
+}
+/** 进度条上某个横坐标对应的时间（落在两段之间的缝里时算后一段的开头）。 */
+function vpTimeAt(vp, x) {
+  const segs = [...vp.querySelectorAll('.vpseg')];
+  for (const s of segs) {
+    const r = s.getBoundingClientRect();
+    if (x <= r.right || s === segs[segs.length - 1]) { const f = Math.min(1, Math.max(0, (x - r.left) / (r.width || 1))); return { t: +s.dataset.from + f * (+s.dataset.to - +s.dataset.from), title: s.dataset.title }; }
+  }
+  return { t: 0, title: '' };
+}
+/** 按视频现在的状态更新控制条。 */
+function vpSync(vp) {
+  const v = vpVid(vp), t = v.currentTime || 0;
+  vp.classList.toggle('paused', v.paused);
+  vp.classList.toggle('muted', v.muted || v.volume === 0);
+  if (!v.paused || t > 0.2) vp.classList.remove('fresh');
+  vp.querySelector('.vpcur').textContent = vclock(t);
+  let buf = 0;
+  for (let i = 0; i < (v.buffered?.length || 0); i++) if (v.buffered.start(i) <= t + 0.5) buf = Math.max(buf, v.buffered.end(i));
+  let title = '', knob = 0;
+  const bar = vp.querySelector('.vpbar').getBoundingClientRect();
+  for (const s of vp.querySelectorAll('.vpseg')) {
+    const a = +s.dataset.from, b = +s.dataset.to, f = x => Math.min(1, Math.max(0, (x - a) / ((b - a) || 1)));
+    s.style.setProperty('--p', f(t)); s.style.setProperty('--b', f(buf));
+    if (t >= a - 0.05) { title = s.dataset.title; const r = s.getBoundingClientRect(); knob = r.left - bar.left + f(t) * r.width; }
+  }
+  vp.querySelector('.vpknob').style.left = `${knob}px`;
+  const ch = vp.querySelector('.vpch'); if (ch.textContent !== title) ch.textContent = title;
+  vp.querySelector('[data-vp=speed] b').textContent = `${v.playbackRate}×`;
+  vp.querySelectorAll('[data-vp=rate]').forEach(b => b.classList.toggle('on', +b.dataset.v === v.playbackRate));
+  const vol = vp.querySelector('.vpvol'); vol.value = v.muted ? 0 : v.volume; vol.style.setProperty('--v', vol.value);
+}
+/** 有动作时露出控制条；播放中 2.5 秒没动静就收起来。 */
+function vpWake(vp) {
+  vp.classList.remove('idle');
+  clearTimeout(vp.__idle);
+  vp.__idle = setTimeout(() => { if (!vpVid(vp).paused && !vp.querySelector('.vpmenu:not([hidden])') && !vp.classList.contains('drag')) vp.classList.add('idle'); }, 2500);
+}
+function vpMenu(vp, open) { const m = vp.querySelector('.vpmenu'); m.hidden = open === undefined ? !m.hidden : !open; }
+function vpDo(vp, what, val) {
+  const v = vpVid(vp), d = v.duration || +vp.dataset.dur || 0, seek = x => { v.currentTime = Math.min(Math.max(0, x), Math.max(0, d - 0.05)); };
+  if (what !== 'speed' && what !== 'rate') vpMenu(vp, false);
+  if (what === 'play') { if (v.paused || v.ended) { if (v.ended) v.currentTime = 0; v.play?.()?.catch?.(() => {}); } else v.pause(); }
+  else if (what === 'back') seek(v.currentTime - 10);
+  else if (what === 'fwd') seek(v.currentTime + 10);
+  else if (what === 'back5') seek(v.currentTime - 5);
+  else if (what === 'fwd5') seek(v.currentTime + 5);
+  else if (what === 'mute') { v.muted = !(v.muted || v.volume === 0); if (!v.muted && v.volume === 0) v.volume = 0.5; vpSave({ muted: v.muted, vol: v.volume }); }
+  else if (what === 'volup' || what === 'voldown') { v.volume = Math.min(1, Math.max(0, v.volume + (what === 'volup' ? 0.1 : -0.1))); v.muted = false; vpSave({ muted: false, vol: v.volume }); }
+  else if (what === 'cc') { const on = !vp.classList.contains('cc'); vpCC(vp, on); vpSave({ cc: on }); }
+  else if (what === 'speed') vpMenu(vp);
+  else if (what === 'rate') { v.playbackRate = +val || 1; vpSave({ rate: v.playbackRate }); vpMenu(vp, false); }
+  else if (what === 'fs') {
+    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+    if (fsEl === vp) (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+    else (vp.requestFullscreen || vp.webkitRequestFullscreen)?.call(vp)?.catch?.(() => {});
+  }
+  vpSync(vp);
+}
+document.addEventListener('click', e => {
+  for (const m of document.querySelectorAll('.vpmenu:not([hidden])')) if (!m.contains(e.target) && !e.target.closest?.('[data-vp=speed]')) m.hidden = true;
+  const vp = vpOf(e.target); if (!vp) return;
+  vpSetup(vp); vpWake(vp);
+  if (!vp.contains(document.activeElement)) vp.focus({ preventScroll: true });
+  const b = e.target.closest('[data-vp]');
+  if (b) { vpDo(vp, b.dataset.vp, b.dataset.v); return; }
+  if (e.target.closest('.vpctl')) return;
+  vpDo(vp, 'play');   // 点画面：播放 / 暂停
+});
+document.addEventListener('dblclick', e => { const vp = vpOf(e.target); if (vp && !e.target.closest('.vpctl')) vpDo(vp, 'fs'); });
+/** 焦点在播放器上时的按键。返回做了什么（没做返回 ''）。单个按键都归播放器：页面自己的快捷键（n 开始练习、/、?）不响应，免得看视频时误按跳走。 */
+function vpKey(vp, e) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return '';
+  if (e.target?.classList?.contains('vpvol') && /^Arrow/.test(e.key)) return '';   // 音量条自己处理方向键
+  const keys = { ' ': 'play', k: 'play', j: 'back', l: 'fwd', ArrowLeft: 'back5', ArrowRight: 'fwd5', ArrowUp: 'volup', ArrowDown: 'voldown', m: 'mute', c: 'cc', f: 'fs' };
+  const what = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (!what) { if (e.key.length === 1) e.stopPropagation(); return ''; }
+  e.preventDefault(); e.stopPropagation();
+  vpSetup(vp); vpWake(vp); vpDo(vp, what);
+  return what;
+}
+document.addEventListener('keydown', e => { const vp = vpOf(document.activeElement); if (vp) vpKey(vp, e); }, true);
+document.addEventListener('input', e => {
+  if (!e.target.classList?.contains('vpvol')) return;
+  const vp = vpOf(e.target), v = vpVid(vp);
+  vpSetup(vp); v.volume = +e.target.value; v.muted = v.volume === 0; vpSave({ vol: v.volume, muted: v.muted }); vpSync(vp);
+});
+// 拖动进度条；鼠标停在上面时显示那一点的时间和章节
+document.addEventListener('pointerdown', e => {
+  const bar = e.target.closest?.('.vpbar'); if (!bar || e.button) return;
+  const vp = vpOf(bar), v = vpVid(vp);
+  vpSetup(vp); vp.classList.add('drag'); bar.setPointerCapture?.(e.pointerId);
+  const go = x => { v.currentTime = Math.min(vpTimeAt(vp, x).t, Math.max(0, (v.duration || +vp.dataset.dur) - 0.05)); vpSync(vp); };
+  go(e.clientX);
+  const move = ev => go(ev.clientX), up = () => { vp.classList.remove('drag'); bar.removeEventListener('pointermove', move); vpWake(vp); };
+  bar.addEventListener('pointermove', move);
+  bar.addEventListener('pointerup', up, { once: true }); bar.addEventListener('pointercancel', up, { once: true });
+});
+document.addEventListener('pointermove', e => {
+  const vp = vpOf(e.target); if (!vp) return;
+  vpWake(vp);
+  const bar = e.target.closest('.vpbar'); if (!bar) return;
+  const { t, title } = vpTimeAt(vp, e.clientX), tip = bar.querySelector('.vptip'), r = bar.getBoundingClientRect();
+  tip.querySelector('b').textContent = title; tip.querySelector('span').textContent = vclock(t);
+  const w = tip.offsetWidth || 60;
+  tip.style.left = `${Math.min(r.width - w / 2, Math.max(w / 2, e.clientX - r.left))}px`;
+});
+document.addEventListener('pointerleave', e => { const vp = e.target.classList?.contains('vp') ? e.target : null; if (vp && !vpVid(vp).paused) { clearTimeout(vp.__idle); vp.__idle = setTimeout(() => vp.classList.add('idle'), 600); } }, true);
+for (const ev of ['loadedmetadata', 'play', 'pause', 'timeupdate', 'progress', 'seeked', 'volumechange', 'ratechange', 'ended']) {
+  document.addEventListener(ev, e => { const vp = vpOf(e.target); if (!vp || e.target.tagName !== 'VIDEO') return; vpSetup(vp); vpSync(vp); if (ev === 'play' || ev === 'pause') vpWake(vp); }, true);
+}
+document.addEventListener('fullscreenchange', () => { for (const vp of document.querySelectorAll('.vp')) vpSync(vp); });
 
 // ---------- 资料：学习者自己的 PDF、笔记、代码库 ----------
 /** 出处的位置写法：PDF 写页码（印刷页码和 PDF 页序不同时两个都写），文本和代码写文件和行号。 */

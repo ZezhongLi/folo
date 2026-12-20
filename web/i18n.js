@@ -224,6 +224,8 @@ const EXACT = {
   '合成旁白': 'Narration', '只有字幕': 'Subtitles only', '旁白没有配上（语音服务没有响应）': 'No narration this time (the speech service did not answer)',
   '生成视频': 'Make the video', '写分镜和动画代码': 'Storyboard and code', '渲染': 'Render', '检查画面': 'Check the frames',
   '可以离开这个页面，做好后会自动出现在这里。': 'You can leave this page. The video appears here when it is ready.', '等 AI 老师上线后开始做': 'Starts when your tutor is online',
+  '播放（k）': 'Play (k)', '播放 / 暂停（k）': 'Play / pause (k)', '后退 10 秒（j）': 'Back 10 seconds (j)', '前进 10 秒（l）': 'Forward 10 seconds (l)',
+  '静音（m）': 'Mute (m)', '音量': 'Volume', '字幕（c）': 'Subtitles (c)', '播放速度': 'Playback speed', '全屏（f）': 'Full screen (f)', '正常': 'Normal',
   '视频没有做成': "The video wasn't made", '讲义已更新': 'Lesson has changed', '重新生成': 'Make it again', '查看动画代码': 'View the animation code', '不再提示': "Don't show again",
   '视频讲解需要先安装 Manim（3Blue1Brown 的动画引擎）。在终端里运行': 'Video explainers need Manim (the 3Blue1Brown animation engine). In a terminal run', '或': 'or',
   '，一分钟内这里会出现「生成视频」按钮。': ', and the “Make the video” button appears here within a minute.',

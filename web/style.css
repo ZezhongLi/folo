@@ -709,8 +709,59 @@ button.hcell:hover{outline:2px solid var(--text);outline-offset:1px}
 .lvideo.lvhint{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .lvideo.ready{padding:10px}
 .lvicon{width:36px;height:36px;border-radius:10px;background:var(--accent-soft);color:var(--accent-text);display:grid;place-items:center;flex:none}
-.lvplayer{display:block;width:100%;aspect-ratio:16/9;border-radius:9px;background:#0d1117}
-.lvplayer::cue{font:500 17px/1.4 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:rgba(0,0,0,.62);color:#fff}
+.lvplayer{display:block;width:100%;aspect-ratio:16/9;background:#0d1117;cursor:pointer}
+/* 视频播放器：控制条浮在画面底部，播放中鼠标不动就收起；字幕默认关着，打开时在控制条上方 */
+.vp{position:relative;border-radius:9px;overflow:hidden;background:#0d1117;container-type:inline-size;outline:none;user-select:none;-webkit-user-select:none;--vpc:var(--accent)}
+.vp:focus-visible{box-shadow:0 0 0 2px var(--accent)}
+.vp.idle:not(.paused),.vp.idle:not(.paused) .lvplayer{cursor:none}
+.vpbig{position:absolute;left:50%;top:50%;width:68px;height:48px;margin:-24px 0 0 -34px;border-radius:14px;background:rgba(15,15,15,.72);color:#fff;display:none;place-items:center;transition:background .15s}
+.vp.fresh .vpbig{display:grid}
+.vpbig:hover{background:var(--vpc)}
+.vpbig svg.i{width:26px;height:26px}
+.vpctl{position:absolute;z-index:1;left:0;right:0;bottom:0;padding:28px 10px 4px;background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.66));color:#fff;transition:opacity .25s}
+.vp.idle:not(.paused) .vpctl,.vp.fresh:not(:hover):not(:focus-within) .vpctl{opacity:0;pointer-events:none}
+.vpbar{position:relative;height:16px;margin:0 4px;display:flex;align-items:center;gap:3px;cursor:pointer;touch-action:none}
+.vpseg{position:relative;height:4px;min-width:2px;background:rgba(255,255,255,.26);border-radius:1px;transition:height .1s}
+.vpbar:hover .vpseg,.vp.drag .vpseg{height:6px}
+.vpseg::before,.vpseg::after{content:"";position:absolute;left:0;top:0;bottom:0;border-radius:inherit}
+.vpseg::before{width:calc(var(--b,0) * 100%);background:rgba(255,255,255,.42)}
+.vpseg::after{width:calc(var(--p,0) * 100%);background:var(--vpc)}
+.vpknob{position:absolute;top:50%;left:0;width:13px;height:13px;margin:-6.5px 0 0 -6.5px;border-radius:50%;background:var(--vpc);transform:scale(0);transition:transform .1s;pointer-events:none}
+.vpbar:hover .vpknob,.vp.drag .vpknob{transform:scale(1)}
+.vptip{position:absolute;bottom:20px;left:0;transform:translateX(-50%);display:none;flex-direction:column;align-items:center;gap:1px;background:rgba(20,20,20,.9);color:#fff;font-size:12px;padding:4px 9px;border-radius:6px;white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums}
+.vptip b{font-weight:550;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.vptip b:empty{display:none}
+.vpbar:hover .vptip{display:flex}
+.vprow{display:flex;align-items:center;gap:2px;font-size:13px;min-width:0}
+.vpb{width:36px;height:36px;flex:none;display:grid;place-items:center;border-radius:8px;color:#fff;opacity:.9;background:none}
+.vpb:hover{opacity:1;background:rgba(255,255,255,.12)}
+.vpb svg.i{width:21px;height:21px}
+.vp .ip-pause,.vp .ip-mute,.vp .ip-fsx{display:none}
+.vp:not(.paused) .ip-play{display:none}
+.vp:not(.paused) .ip-pause{display:block}
+.vp.muted .ip-vol{display:none}
+.vp.muted .ip-mute{display:block}
+.vp:fullscreen .ip-fs{display:none}
+.vp:fullscreen .ip-fsx{display:block}
+.vpvolw{display:flex;align-items:center}
+.vpvol{width:0;opacity:0;margin:0;transition:width .2s,opacity .2s,margin .2s;accent-color:#fff;height:4px;cursor:pointer}
+.vpvolw:hover .vpvol,.vpvol:focus{width:64px;opacity:1;margin:0 6px 0 2px}
+.vptime{margin:0 8px;white-space:nowrap;font-variant-numeric:tabular-nums;opacity:.95}
+.vpch{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.82}
+.vpch:not(:empty)::before{content:"·";margin-right:7px}
+.vpcc{display:block;font:700 10.5px/1 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;letter-spacing:.3px;border:1.6px solid currentColor;border-radius:3px;padding:2px 3px 1.5px}
+.vpccb{position:relative}
+.vp.cc .vpccb::after{content:"";position:absolute;left:9px;right:9px;bottom:5px;height:2.5px;border-radius:2px;background:var(--vpc)}
+.vpspeed b{font-size:12.5px;font-weight:650;font-variant-numeric:tabular-nums}
+.vpmenu{position:absolute;right:10px;bottom:48px;min-width:150px;background:rgba(22,22,22,.94);border-radius:10px;padding:6px 0;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+.vpmh{padding:4px 16px 6px;font-size:12px;opacity:.6}
+.vpmenu button{display:flex;align-items:center;width:100%;padding:7px 16px 7px 34px;color:#fff;font-size:13px;text-align:left;background:none;position:relative}
+.vpmenu button:hover{background:rgba(255,255,255,.1)}
+.vpmenu button.on::before{content:"";position:absolute;left:15px;top:50%;width:9px;height:5px;margin-top:-4px;border:solid #fff;border-width:0 0 2px 2px;transform:rotate(-45deg)}
+.vpcap{position:absolute;left:50%;bottom:3.5%;transform:translateX(-50%);max-width:88%;width:max-content;text-align:center;white-space:pre-line;pointer-events:none;color:#fff;background:rgba(8,8,8,.75);padding:.12em .5em;border-radius:4px;font:500 clamp(12px,2.5cqw,26px)/1.4 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;transition:bottom .2s}
+.vp:not(.idle) .vpcap,.vp.paused .vpcap{bottom:68px}
+.vp:fullscreen{border-radius:0;display:flex;align-items:center;background:#000}
+.vp:fullscreen .lvplayer{width:100%;height:100%;aspect-ratio:auto;object-fit:contain}
 .lvchap{display:flex;flex-wrap:wrap;gap:6px;margin:10px 4px 0}
 .lvc{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:3px 10px 3px 4px;border-radius:999px;background:var(--surface-2);color:var(--text-2)}
 .lvc .n{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:600;background:var(--surface);color:var(--text-3)}

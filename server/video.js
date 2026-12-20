@@ -24,6 +24,7 @@ export const VIDEO_LIMITS = {
   says: 40,              // 旁白最多几句
   sayChars: 300,         // 一句旁白最多几个字
   voiceMs: 30_000,       // 合成一句旁白最多这么久
+  voiceTries: 4,         // 一句旁白最多合成几次（联网的语音服务一忙就断开连接）
 };
 
 // 旁白用什么声音。默认没有旁白（只有字幕）。在 ~/.folo/config.json 里写 "videoVoice"，或者设环境变量 FOLO_VIDEO_VOICE：
@@ -53,32 +54,66 @@ export function narrationLanguage(texts) {
   return han > 0 && han >= words ? 'zh' : 'en';
 }
 const sayKey = text => crypto.createHash('sha1').update(text, 'utf8').digest('hex').slice(0, 16);   // folo_scene.py 里用同样的算法找文件
-/** 把一句旁白合成到 dir 里。成功返回 true。文字是 Claude 写的：只作为一个参数传给命令，不经过 shell。 */
+const EDGE_RATE = '-4%';
+const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+/** 合成好的旁白存在这里，重新渲染（改了画面、被检查退回）时同一句不用再向语音服务要一次。 */
+const voiceCacheDir = env => env.FOLO_VOICE_CACHE || path.join(os.homedir(), '.folo', 'voice-cache');
+const VOICE_CACHE_MS = 14 * 86_400_000;
+const cacheKey = (n, text) => crypto.createHash('sha1').update([n.engine, n.bin, n.voice, n.engine === 'edge' ? EDGE_RATE : '', text].join('\n'), 'utf8').digest('hex').slice(0, 24);
+const audioOk = f => { try { return fs.statSync(f).size > 500; } catch { return false; } };
+/** 把一句旁白合成到 dir 里。返回 { ok, error }。文字是 Claude 写的：只作为一个参数传给命令，不经过 shell。 */
 function synthOne(n, text, dir, signal) {
   const key = sayKey(text);
   const [file, args] = n.engine === 'edge'
-    ? [`${key}.mp3`, ['--voice', n.voice, '--rate=-4%', `--text=${text}`, '--write-media', path.join(dir, `${key}.mp3`)]]
+    ? [`${key}.mp3`, ['--voice', n.voice, `--rate=${EDGE_RATE}`, `--text=${text}`, '--write-media', path.join(dir, `${key}.mp3`)]]
     : [`${key}.wav`, [...(n.voice ? ['-v', n.voice] : []), '-o', path.join(dir, `${key}.wav`), '--data-format=LEI16@24000', '--', text]];
   return new Promise(resolve => {
-    const child = spawn(n.bin, args, { stdio: 'ignore' });
-    let done = false;
-    const finish = ok => { if (done) return; done = true; clearTimeout(timer); signal?.removeEventListener('abort', kill); resolve(ok && fs.existsSync(path.join(dir, file)) && fs.statSync(path.join(dir, file)).size > 500); };
-    const kill = () => { child.kill('SIGKILL'); finish(false); };
+    const child = spawn(n.bin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let done = false, err = '';
+    child.stderr.on('data', d => { err = (err + d).slice(-4000); });
+    // 出错时留下最后一行有字的输出（edge-tts 是异常名和原因），写进结果里，以后能查
+    const why = fallback => clip(err.split('\n').map(l => l.trim()).filter(Boolean).pop() || fallback, 300);
+    const finish = (ok, fallback) => {
+      if (done) return; done = true; clearTimeout(timer); signal?.removeEventListener('abort', kill);
+      const good = ok && audioOk(path.join(dir, file));
+      resolve(good ? { ok: true } : { ok: false, error: why(fallback || 'no audio came back') });
+    };
+    const kill = () => { child.kill('SIGKILL'); finish(false, signal?.aborted ? 'cancelled' : `no answer within ${VIDEO_LIMITS.voiceMs / 1000} seconds`); };
     const timer = setTimeout(kill, VIDEO_LIMITS.voiceMs);
     signal?.addEventListener('abort', kill, { once: true });
-    child.on('error', () => finish(false));
-    child.on('exit', code => finish(code === 0));
+    child.on('error', e => finish(false, e.message));
+    child.on('exit', code => finish(code === 0, `exit code ${code}`));
   });
 }
-/** 合成全部旁白（三句同时做）。有一句不成就整段不配音：半段有声半段没声更糟。 */
-async function synthAll(n, texts, dir, signal) {
+const pause = (ms, signal) => new Promise(r => { const t = setTimeout(r, ms); signal?.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
+/** 合成全部旁白（两句同时做）。返回 { ok, error }。有一句不成就整段不配音：半段有声半段没声更糟。
+ *  联网的语音服务请求一密就断开连接（限流）：每句最多试 VIDEO_LIMITS.voiceTries 次，中间等得越来越久；合成好的句子放进缓存。 */
+export async function synthAll(n, texts, dir, signal, env = process.env) {
   fs.mkdirSync(dir, { recursive: true });
+  const cache = voiceCacheDir(env), ext = n.engine === 'edge' ? '.mp3' : '.wav';
+  try {
+    fs.mkdirSync(cache, { recursive: true });
+    for (const f of fs.readdirSync(cache)) { const p = path.join(cache, f); if (Date.now() - fs.statSync(p).mtimeMs > VOICE_CACHE_MS) fs.rmSync(p, { force: true }); }
+  } catch { /* 缓存只是省请求，用不了也照样合成 */ }
+  const base = Number(env.FOLO_VOICE_BACKOFF_MS) || 1500;
+  const waits = [base, base * 3, base * 6];
   const todo = [...new Set(texts)];
-  let ok = true;
-  // 联网的语音服务偶尔有一句没回来：每句再试一次
-  const worker = async () => { while (ok && todo.length && !signal?.aborted) { const t = todo.pop(); if (!await synthOne(n, t, dir, signal) && (signal?.aborted || !await synthOne(n, t, dir, signal))) ok = false; } };
-  await Promise.all([worker(), worker(), worker()]);
-  return ok && !signal?.aborted;
+  let error = '';
+  const one = async t => {
+    const target = path.join(dir, sayKey(t) + ext), cached = path.join(cache, cacheKey(n, t) + ext);
+    if (audioOk(cached)) { try { fs.copyFileSync(cached, target); const now = new Date(); fs.utimesSync(cached, now, now); return true; } catch { /* 读不了缓存就重新合成 */ } }
+    for (let i = 0; i < VIDEO_LIMITS.voiceTries && !signal?.aborted && !error; i++) {
+      if (i) await pause(waits[i - 1] * (0.75 + Math.random() / 2), signal);
+      if (signal?.aborted) break;
+      const r = await synthOne(n, t, dir, signal);
+      if (r.ok) { try { fs.copyFileSync(target, cached); } catch { /* 同上 */ } return true; }
+      if (i === VIDEO_LIMITS.voiceTries - 1) return r.error;
+    }
+    return false;
+  };
+  const worker = async () => { while (!error && todo.length && !signal?.aborted) { const r = await one(todo.pop()); if (r !== true && !error) error = r || 'cancelled'; } };
+  await Promise.all([worker(), worker()]);
+  return signal?.aborted ? { ok: false, error: 'cancelled' } : error ? { ok: false, error } : { ok: true };
 }
 
 /** manim 这个命令实际用的 Python 环境：{ venv, base }。看不出来时返回 null。 */
@@ -219,7 +254,8 @@ function findFile(dir, name) {
  * 渲染一段场景代码。成功时把成片放到 dir/<name>.mp4、画面截图放到 dir/<name>.frames/，返回 { ok: true, meta, frames }；
  * 失败返回 { ok: false, error }（error 是给 Claude 看的英文）。onChapter(n) 在渲染到第 n 章时被调用。
  */
-export async function renderVideo({ code, dir, name, signal, onChapter, onStage, env = process.env, timeoutMs = VIDEO_LIMITS.renderMs }) {
+/** allowSilent：旁白合成失败时是否还渲染一个只有字幕的版本。false 时不渲染，退回去让 Claude 再交一次。 */
+export async function renderVideo({ code, dir, name, signal, onChapter, onStage, env = process.env, timeoutMs = VIDEO_LIMITS.renderMs, allowSilent = true }) {
   const v = detectVideo(env);
   if (!v.available) return { ok: false, error: 'Manim is not installed on this computer.' };
   const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folo-video-')));
@@ -264,7 +300,7 @@ export async function renderVideo({ code, dir, name, signal, onChapter, onStage,
     };
     // 旁白：先预演一遍拿到要说的每一句，在沙盒外面合成好声音，正式渲染时场景按每句的实际时长排时间
     const narration = detectNarration(env);
-    let voice = null, voiceFailed = false;
+    let voice = null, voiceFailed = false, voiceError = '';
     if (narration.engine !== 'off') {
       const pre = await run({ plan: true });
       if (!pre.ok) return pre;
@@ -274,9 +310,14 @@ export async function renderVideo({ code, dir, name, signal, onChapter, onStage,
       if (texts.length) {
         try { onStage?.('voice'); } catch { /* 进度回调出错不影响渲染 */ }
         const n = narration.engine === 'edge' && !narration.voice ? { ...narration, voice: EDGE_VOICES[narrationLanguage(texts)] } : narration;
-        if (await synthAll(n, texts, voiceDir, signal)) voice = { engine: n.engine, name: n.voice || 'default', online: n.online };
-        else { voiceFailed = true; fs.rmSync(voiceDir, { recursive: true, force: true }); }
+        const got = await synthAll(n, texts, voiceDir, signal, env);
         if (signal?.aborted) return { ok: false, cancelled: true, error: 'cancelled' };
+        if (got.ok) voice = { engine: n.engine, name: n.voice || 'default', online: n.online };
+        else {
+          voiceFailed = true; voiceError = got.error;
+          fs.rmSync(voiceDir, { recursive: true, force: true });
+          if (!allowSilent) return { ok: false, voiceError, error: `Not rendered: the narration could not be made (${n.online ? 'the online voice service' : 'the voice'} said: ${voiceError}). Nothing was saved. Call save_video again with the same script: the lines already made are kept, so only the missing ones are asked for again.` };
+        }
       }
       fs.rmSync(path.join(out, 'meta.json'), { force: true });
       try { onStage?.('render'); } catch { /* 同上 */ }
@@ -286,7 +327,7 @@ export async function renderVideo({ code, dir, name, signal, onChapter, onStage,
     const mp4 = findFile(path.join(work, 'media'), 'Lesson.mp4');
     if (!mp4) return { ok: false, error: 'Manim finished but produced no video. Make sure construct() plays at least one animation.' };
     const { says, layout, ...meta } = readMeta();
-    if (voice && !says.some(x => x.voiced)) { voice = null; voiceFailed = true; }
+    if (voice && !says.some(x => x.voiced)) { voice = null; voiceFailed = true; voiceError = 'the scene found none of the spoken lines'; }
     const size = fs.statSync(mp4).size;
     const problems = [];
     if (meta.chapters.length < VIDEO_LIMITS.chapters[0]) problems.push(`the video has ${meta.chapters.length} chapter(s); call self.chapter("title") at the start of each part (${VIDEO_LIMITS.chapters[0]}-${VIDEO_LIMITS.chapters[1]} parts)`);
@@ -306,7 +347,7 @@ export async function renderVideo({ code, dir, name, signal, onChapter, onStage,
     fs.rmSync(framesDir, { recursive: true, force: true });
     const frames = fs.readdirSync(out).filter(f => /^frame-\d+-chapter-\d+\.png$/.test(f)).sort();
     if (frames.length) { fs.mkdirSync(framesDir, { recursive: true }); for (const f of frames) fs.copyFileSync(path.join(out, f), path.join(framesDir, f)); }
-    return { ok: true, meta, voice, voiceFailed, bytes: size, frames: frames.map(f => path.join(framesDir, f)) };
+    return { ok: true, meta, voice, voiceFailed, ...(voiceFailed ? { voiceError } : {}), bytes: size, frames: frames.map(f => path.join(framesDir, f)) };
   } finally { fs.rmSync(work, { recursive: true, force: true }); }
 }
 

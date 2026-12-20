@@ -9,7 +9,7 @@ import { App, BROWSER_ACTIONS } from '../server/core.js';
 import { callLocal, toolsFor } from '../server/tools.js';
 import { exportBundle } from '../server/bundle.js';
 import { createHttpServer } from '../server/http.js';
-import { checkScript, detectNarration, narrationLanguage, EDGE_VOICES, toVtt, sandboxProfile, tidyError, detectVideo, renderVideo, VIDEO_LIMITS } from '../server/video.js';
+import { checkScript, detectNarration, narrationLanguage, EDGE_VOICES, toVtt, sandboxProfile, tidyError, detectVideo, renderVideo, synthAll, VIDEO_LIMITS } from '../server/video.js';
 
 const tmp = t => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'folo-video-test-'))); t.after(() => fs.rmSync(d, { recursive: true, force: true })); return d; };
 const act = (app, name, args = {}) => BROWSER_ACTIONS[name](app, args);
@@ -43,8 +43,8 @@ function fakeVideo(over = {}) {
     calls: [], next: [], gate: null,
     detect() { return v.info; },
     check: checkScript, toVtt, limits: VIDEO_LIMITS,
-    async render({ code, dir, name, signal, onChapter }) {
-      v.calls.push({ code, name });
+    async render({ code, dir, name, signal, onChapter, allowSilent }) {
+      v.calls.push({ code, name, allowSilent });
       onChapter?.(1);
       if (v.gate) await new Promise(resolve => { v.release = resolve; signal?.addEventListener('abort', resolve, { once: true }); });
       if (signal?.aborted) return { ok: false, cancelled: true, error: 'cancelled' };
@@ -55,7 +55,7 @@ function fakeVideo(over = {}) {
       fs.writeFileSync(path.join(dir, `${name}.py`), code);
       const frame = path.join(dir, `${name}.frames`, 'frame-01-chapter-1.png');
       fs.writeFileSync(frame, 'png');
-      return { ok: true, meta: META, bytes: 1000, frames: r.noFrames ? [] : [frame] };
+      return { ok: true, meta: META, bytes: 1000, frames: r.noFrames ? [] : [frame], ...(r.voice ? { voice: r.voice } : {}), ...(r.voiceFailed ? { voiceFailed: true, voiceError: r.voiceError } : {}) };
     },
   };
   return v;
@@ -184,6 +184,97 @@ test('request → script → render → check the frames → ready; the page see
   r = await tool(app, 'save_video', { kpId: KP, title: 'Copies again', code: GOOD }, 'bg-1');
   assert.deepEqual([r.ok, r.version, r.frames], [true, 2, undefined]);
   assert.deepEqual([vstate(app).status, vstate(app).version, vstate(app).title], ['ready', 2, 'Copies again']);
+});
+
+test('narration that could not be made: not saved over a voiced version, sent back to call again, only the last render may save subtitles only', async t => {
+  const { app, video } = mkApp(t);
+  const req = async () => { act(app, 'requestVideo', { kpId: KP }); await tool(app, 'wait_for_event', { timeoutSec: 1 }); };
+  // 先有一个带声音的版本
+  await req();
+  video.next.push({ ok: true, voice: { engine: 'edge', name: 'en-US-AndrewNeural', online: true } });
+  let r = await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD }, 'bg-1');
+  assert.equal(r.narration, 'spoken (en-US-AndrewNeural)');
+  assert.equal(video.calls.at(-1).allowSilent, false);
+
+  // 重新生成时语音服务一直不回：每次都退回、说清楚原因、要求原样再交；带声音的那版一直留着，最后一次也不拿只有字幕的版本换掉它
+  await req();
+  const busy = 'edge_tts.exceptions.ConnectionClosedBeforeAudio: The service closed the connection before sending any audio';
+  for (let i = 1; i <= VIDEO_LIMITS.attempts; i++) {
+    video.next.push({ ok: false, voiceError: busy, error: `Not rendered: the narration could not be made (the online voice service said: ${busy}). Nothing was saved.` });
+    r = await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD }, 'bg-1');
+    assert.equal(r.saved, false);
+    assert.equal(video.calls.at(-1).allowSilent, false);
+    if (i < VIDEO_LIMITS.attempts) assert.match(r.hint, /same script/);
+  }
+  assert.equal(app.store.readVideo(app.topicId(), KP).version, 1);
+  assert.deepEqual(app.store.readVideo(app.topicId(), KP).voice, { engine: 'edge', name: 'en-US-AndrewNeural', online: true });
+  assert.equal((await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD }, 'bg-1')).final, true);
+  assert.match(vstate(app).error, /ConnectionClosedBeforeAudio/);
+  act(app, 'dismissVideoError', { kpId: KP });
+
+  // 别的知识点从来没有带声音的版本：最后一次可以存只有字幕的，结果里写明，原因记下来
+  fs.rmSync(app.store.videoFile(app.topicId(), KP, 'json'));
+  await req();
+  for (let i = 1; i < VIDEO_LIMITS.attempts; i++) {
+    video.next.push({ ok: false, voiceError: busy, error: 'Not rendered: the narration could not be made.' });
+    await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD }, 'bg-1');
+    assert.equal(video.calls.at(-1).allowSilent, false);
+  }
+  video.next.push({ ok: true, voiceFailed: true, voiceError: busy });
+  r = await tool(app, 'save_video', { kpId: KP, title: 'Copies', code: GOOD }, 'bg-1');
+  assert.equal(video.calls.at(-1).allowSilent, true);
+  assert.equal(r.saved, true);
+  assert.match(r.narration, /^subtitles only: the voice could not be made \(edge_tts.exceptions.ConnectionClosedBeforeAudio/);
+  const meta = app.store.readVideo(app.topicId(), KP);
+  assert.deepEqual([meta.voice, meta.voiceFailed], [null, true]);
+  assert.match(meta.voiceError, /closed the connection/);
+});
+
+/** 假的 edge-tts：每句话前 fails 次像真的服务限流那样断开（退出码 1，stderr 是 edge-tts 的异常），之后写一段音频。每次调用记一行。 */
+function fakeEdge(dir, fails) {
+  const bin = path.join(dir, 'edge-tts'), log = path.join(dir, 'calls.log');
+  fs.writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('fs'), crypto = require('crypto');
+const a = process.argv.slice(2), text = (a.find(x => x.startsWith('--text=')) || '').slice(7), out = a[a.indexOf('--write-media') + 1];
+const key = crypto.createHash('sha1').update(text).digest('hex');
+fs.appendFileSync(${JSON.stringify(log)}, a[a.indexOf('--voice') + 1] + ' ' + key + '\\n');
+const n = fs.readFileSync(${JSON.stringify(log)}, 'utf8').split('\\n').filter(l => l.endsWith(key)).length;
+if (n <= ${fails}) { console.error('Traceback (most recent call last):\\n  ...\\nedge_tts.exceptions.ConnectionClosedBeforeAudio: The service closed the connection before sending any audio (close code 1006)'); process.exit(1); }
+fs.writeFileSync(out, Buffer.alloc(2000, 7));
+`, { mode: 0o755 });
+  return { n: { engine: 'edge', bin, voice: 'en-US-AndrewNeural', online: true }, calls: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).length : 0) };
+}
+const LINES = ['Your build fails.', 'The first instinct is bazel clean.', 'Every build problem is a question about one action.', 'Name the question first.', 'Then reach for its one flag.'];
+
+test('narration: a busy voice service is asked again after a pause, and lines already made are not asked for again', { skip: process.platform === 'win32' && 'needs a shebang script' }, async t => {
+  const dir = tmp(t), env = { FOLO_VOICE_CACHE: path.join(dir, 'cache'), FOLO_VOICE_BACKOFF_MS: '10' };
+  // 每句前两次都被断开：以前只马上再试一次，整段旁白就没了
+  const flaky = fakeEdge(dir, 2);
+  const out = path.join(dir, 'v1');
+  assert.deepEqual(await synthAll(flaky.n, LINES, out, null, env), { ok: true });
+  assert.equal(fs.readdirSync(out).length, LINES.length);
+  assert.equal(flaky.calls(), LINES.length * 3);
+  // 改了画面再渲染一次：同样的句子从缓存拿，不再请求语音服务
+  const again = path.join(dir, 'v2');
+  assert.deepEqual(await synthAll(flaky.n, [...LINES, LINES[0]], again, null, env), { ok: true });
+  assert.equal(flaky.calls(), LINES.length * 3);
+  assert.deepEqual(fs.readdirSync(again).sort(), fs.readdirSync(out).sort());
+  // 换了声音就不能用缓存里别的声音
+  await synthAll({ ...flaky.n, voice: 'zh-CN-YunyangNeural' }, LINES.slice(0, 1), path.join(dir, 'v3'), null, env);
+  assert.equal(flaky.calls(), LINES.length * 3 + 1);
+});
+
+test('narration: a voice service that never answers fails after a few tries, says why, and stops asking', { skip: process.platform === 'win32' && 'needs a shebang script' }, async t => {
+  const dir = tmp(t), env = { FOLO_VOICE_CACHE: path.join(dir, 'cache'), FOLO_VOICE_BACKOFF_MS: '10' };
+  const down = fakeEdge(dir, 1e9);
+  const r = await synthAll(down.n, LINES, path.join(dir, 'v'), null, env);
+  assert.equal(r.ok, false);
+  assert.match(r.error, /^edge_tts\.exceptions\.ConnectionClosedBeforeAudio: The service closed the connection/);
+  assert.ok(down.calls() <= 2 * VIDEO_LIMITS.voiceTries, `${down.calls()} calls`);   // 两句同时做，一句彻底失败就不再开始新的
+  assert.ok(down.calls() >= VIDEO_LIMITS.voiceTries);
+  // 取消时马上停
+  const ac = new AbortController(); ac.abort();
+  assert.deepEqual(await synthAll(down.n, LINES, path.join(dir, 'w'), ac.signal, env), { ok: false, error: 'cancelled' });
 });
 
 test('cancel stops the render and the request; a failed request says why and can be dismissed; renders are limited', async t => {
